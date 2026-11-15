@@ -27,6 +27,7 @@ namespace
         { "bShowBarter",       &Settings::Values::showBarter },
         { "bShowMerchant",     &Settings::Values::showMerchant },
         { "bShowCrafting",     &Settings::Values::showCrafting },
+        { "bShowInCombat",     &Settings::Values::showInCombat },
         { "fItemCardX",        &Settings::Values::itemCardX },
         { "fItemCardY",        &Settings::Values::itemCardY },
         { "fItemCardScale",    &Settings::Values::itemCardScale },

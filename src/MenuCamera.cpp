@@ -908,7 +908,9 @@ void MenuCamera::Start(std::string_view menuName)
     // nor while a script holds the view, as in a scene
     const auto* controls = RE::PlayerControls::GetSingleton();
     const bool scripted = controls && controls->data.povScriptMode;
-    if (!allowed || ownCamera || scripted) {
+    // and in combat only if asked
+    const bool fighting = !Settings::values.showInCombat && player->IsInCombat();
+    if (!allowed || ownCamera || scripted || fighting) {
         return;
     }
     furnitureBase = atFurnitureCamera;

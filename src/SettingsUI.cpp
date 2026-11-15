@@ -406,6 +406,10 @@ namespace
             menus |= Checkbox("$SPII_ShowGifts"_T,      values.showGifts,      "$SPII_ShowGiftsTT"_T);
             menus |= Checkbox("$SPII_ShowPickpocket"_T, values.showPickpocket, "$SPII_ShowPickpocketTT"_T);
             EndSection();
+
+            BeginSection("$SPII_Combat"_T);
+            menus |= Checkbox("$SPII_ShowInCombat"_T, values.showInCombat, "$SPII_ShowInCombatTT"_T);
+            EndSection();
             if (menus) {
                 EventProcessor::GetSingleton()->ApplyLiveSettings();
             }
