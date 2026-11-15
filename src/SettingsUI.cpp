@@ -339,44 +339,54 @@ namespace
     {
         auto& values = Settings::values;
 
+        // at the tab row's far end, centred on it, by its size as last drawn
         const ImVec4 ON{ 0.2f, 0.8f, 0.2f, 1.0f };   // green
         const ImVec4 OFF{ 0.8f, 0.2f, 0.2f, 1.0f };  // red
+        static ImVec2 enableSize{};
+        const ImVec2 row = FUCK::GetCursorPos();
+        FUCK::SetCursorPos(ImVec2(row.x + FUCK::GetContentRegionAvail().x - enableSize.x, row.y + (FUCK::GetFrameHeight() - enableSize.y) * 0.5f));
         FUCK::PushStyleColor(ImGuiCol_Text, values.enabled ? ON : OFF);
         const bool toggled = FUCK::Checkbox("$SPII_Enable"_T, &values.enabled, false);
         FUCK::PopStyleColor();
+        enableSize = FUCK::GetItemRectSize();
         FUCK::SetTooltip("$SPII_EnableTT"_T);
+        FUCK::SetCursorPos(row);
         if (toggled) {
             Settings::Save();
             EventProcessor::GetSingleton()->ApplyLiveSettings();
             MenuCamera::GetSingleton()->ApplyItemHiding();
         }
 
-        FUCK::Spacing();
-
+        // greyed while off, the tabs still free to look through
         if (FUCK::BeginTabBar("##Tabs")) {
             if (FUCK::BeginTabItem("$SPII_TabSettings"_T)) {
+                FUCK::BeginDisabled(!values.enabled);
                 DrawSettingsTab();
+                FUCK::EndDisabled();
                 FUCK::EndTabItem();
             }
             if (FUCK::BeginTabItem("$SPII_TabOther"_T)) {
+                FUCK::BeginDisabled(!values.enabled);
                 DrawOtherTab();
+                FUCK::EndDisabled();
                 FUCK::EndTabItem();
             }
             FUCK::EndTabBar();
         }
     }
 
-    // which menus show someone, taking effect the next time one opens, and the camera's speeds
+    // which menus show someone, taking effect in the one that's open too, and the camera's speeds
     void DrawOtherTab()
     {
         auto& values = Settings::values;
         if (BeginCheckboxes("##Menus")) {
+            bool menus = false;
             FUCK::TableNextColumn();
             BeginSection("$SPII_Menus"_T);
-            Checkbox("$SPII_ShowInventory"_T, values.showInventory, "$SPII_ShowInventoryTT"_T);
-            Checkbox("$SPII_ShowMagic"_T,     values.showMagic,     "$SPII_ShowMagicTT"_T);
-            Checkbox("$SPII_ShowCrafting"_T,  values.showCrafting,  "$SPII_ShowCraftingTT"_T);
-            Checkbox("$SPII_ShowBarter"_T,    values.showBarter,    "$SPII_ShowBarterTT"_T);
+            menus |= Checkbox("$SPII_ShowInventory"_T, values.showInventory, "$SPII_ShowInventoryTT"_T);
+            menus |= Checkbox("$SPII_ShowMagic"_T,     values.showMagic,     "$SPII_ShowMagicTT"_T);
+            menus |= Checkbox("$SPII_ShowCrafting"_T,  values.showCrafting,  "$SPII_ShowCraftingTT"_T);
+            menus |= Checkbox("$SPII_ShowBarter"_T,    values.showBarter,    "$SPII_ShowBarterTT"_T);
             FUCK::Indent();
             FUCK::BeginDisabled(!values.showBarter);
             Checkbox("$SPII_ShowMerchant"_T,  values.showMerchant,  "$SPII_ShowMerchantTT"_T);
@@ -394,10 +404,13 @@ namespace
 
             FUCK::TableNextColumn();
             BeginSection("$SPII_Containers"_T);
-            Checkbox("$SPII_ShowContainers"_T, values.showContainers, "$SPII_ShowContainersTT"_T);
-            Checkbox("$SPII_ShowFollowers"_T,  values.showFollowers,  "$SPII_ShowFollowersTT"_T);
-            Checkbox("$SPII_ShowPickpocket"_T, values.showPickpocket, "$SPII_ShowPickpocketTT"_T);
+            menus |= Checkbox("$SPII_ShowContainers"_T, values.showContainers, "$SPII_ShowContainersTT"_T);
+            menus |= Checkbox("$SPII_ShowFollowers"_T,  values.showFollowers,  "$SPII_ShowFollowersTT"_T);
+            menus |= Checkbox("$SPII_ShowPickpocket"_T, values.showPickpocket, "$SPII_ShowPickpocketTT"_T);
             EndSection();
+            if (menus) {
+                EventProcessor::GetSingleton()->ApplyLiveSettings();
+            }
 
             FUCK::EndTable();
         }
@@ -470,7 +483,9 @@ namespace
 
             FUCK::TableNextColumn();
             BeginSection("$SPII_Camera"_T);
-            Checkbox("$SPII_UpperBody"_T,      values.upperBody,      "$SPII_UpperBodyTT"_T);
+            if (Checkbox("$SPII_UpperBody"_T, values.upperBody, "$SPII_UpperBodyTT"_T)) {
+                camera->ApplyUpperBody();
+            }
             Checkbox("$SPII_TurnCharacter"_T,  values.turnCharacter,  "$SPII_TurnCharacterTT"_T);
             Checkbox("$SPII_RememberCamera"_T, values.rememberCamera, "$SPII_RememberCameraTT"_T);
 

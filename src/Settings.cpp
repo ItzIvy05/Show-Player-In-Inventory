@@ -128,6 +128,12 @@ namespace Settings
         return false;
     }
 
+    bool IsShowableMenu(std::string_view menuName)
+    {
+        return menuName == RE::InventoryMenu::MENU_NAME || menuName == RE::MagicMenu::MENU_NAME || menuName == RE::BarterMenu::MENU_NAME ||
+               menuName == RE::ContainerMenu::MENU_NAME || IsCraftingMenu(menuName);
+    }
+
     bool IsCraftingMenu(std::string_view menuName)
     {
         return menuName == RE::CraftingMenu::MENU_NAME || menuName == STAFF_CRAFTING_MENU;

@@ -74,8 +74,9 @@ void EventProcessor::OnMenu(std::string_view menuName, bool opening)
         QueueVanillaMenuBlurClear();
     }
 
+    // every menu it could show the player in, ticked or not, so ticking or unticking it there takes effect at once
     if (opening) {
-        if (!Settings::IsWatchedMenu(menuName)) {
+        if (!Settings::IsShowableMenu(menuName)) {
             return;
         }
 
@@ -117,7 +118,7 @@ void EventProcessor::ApplyLiveSettings()
         return;
     }
 
-    if (Settings::values.enabled) {
+    if (Settings::values.enabled && Settings::IsWatchedMenu(activeMenu)) {
         MenuCamera::GetSingleton()->Start(activeMenu);
         QueueVanillaMenuBlurClear();
     } else {

@@ -16,6 +16,7 @@ public:
     void        Update(float interval);
     void        ResetCamera();
     void        ApplyFraming();
+    void        ApplyUpperBody();
     void        ApplyAnimation();
     void        ApplyItemHiding();
     void        OnPerspectiveUpdate(bool firstPerson);
@@ -59,6 +60,9 @@ private:
     float benchShiftPlaced = 0.0f;   // the shift it was placed with
     float benchShift       = 0.0f;   // and the shift it's slid to since
     bool  tutorialPending  = false;  // wait for initial framing updates
+    bool  upperBodyForced  = false;  // framed from the waist up whatever the setting (a merchant, a desk)
+    bool  upperBodyAllowed = false;  // and whether the setting can have it here (not a dragon, Apparel Preview or a bench)
+    bool  upperBodyFramed  = false;  // what the session's framing takes in now
     int   tutorialFrames   = 0;
 
     std::vector<RE::NiPointer<RE::NiAVObject>> hiddenParts;  // and the parts of them hidden here, to show again

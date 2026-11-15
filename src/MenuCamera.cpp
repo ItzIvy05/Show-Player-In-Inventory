@@ -1173,7 +1173,10 @@ void MenuCamera::Start(std::string_view menuName)
     // a merchant always, as across a counter they're seen from the chest up, and a desk's alchemy lab or enchanter. never the player shown
     // for Apparel Preview, so the piece is seen whole, nor at other benches
     const bool onDragon = riddenRace && riddenRace->data.flags.any(RE::RACE_DATA::Flag::kFlies);
-    const bool upperBody = shownMerchant || (bench && bench->desk) || (Settings::values.upperBody && !onDragon && !previewShowsPlayer && !crafting);
+    upperBodyForced  = shownMerchant || (bench && bench->desk);
+    upperBodyAllowed = !onDragon && !previewShowsPlayer && !crafting;
+    const bool upperBody = upperBodyForced || (Settings::values.upperBody && upperBodyAllowed);
+    upperBodyFramed  = upperBody;
     if (upperBody) {
         options.flags |= FUCK::CameraSessionFlags::kFrameUpperBody;
     }
@@ -1575,6 +1578,7 @@ void MenuCamera::ApplyFraming()
     if (!HasCamera()) {
         return;
     }
+    ApplyUpperBody();
     if (!benchPlaced) {
         if (FUCK::IsCameraBodyFramed(this)) {
             FUCK::SetCameraBodyFraming(this, true, GetFraming(GetListEdge(), benchFraming), framingMargin);
@@ -1588,6 +1592,19 @@ void MenuCamera::ApplyFraming()
         offsets.translate.x -= (shift - benchShift) * benchShiftScale;
         FUCK::SetCameraOffsets(this, offsets);
         benchShift = shift;
+    }
+}
+
+// the Upper Body setting changed while shown, so it's framed again in place, unless it's forced or can't apply here
+void MenuCamera::ApplyUpperBody()
+{
+    if (!HasCamera()) {
+        return;
+    }
+    const bool upper = upperBodyForced || (Settings::values.upperBody && upperBodyAllowed);
+    if (upper != upperBodyFramed) {
+        FUCK::SetCameraUpperBody(this, upper);
+        upperBodyFramed = upper;
     }
 }
 

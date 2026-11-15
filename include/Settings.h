@@ -75,6 +75,9 @@ namespace Settings
     void Save();
     [[nodiscard]] bool IsWatchedMenu(std::string_view menuName);
 
+    // a menu the player could be shown in, ticked or not, so a tick takes effect while it's open
+    [[nodiscard]] bool IsShowableMenu(std::string_view menuName);
+
     // the staff enchanting mod's crafting menu, which is a class of its own
     inline constexpr std::string_view STAFF_CRAFTING_MENU = "StaffCraftingMenu";
 
@@ -95,4 +98,4 @@ namespace Settings
 
     // whether GoToBed is installed, which lies the player down in a bed. without it a bed goes straight to the sleep menu
     [[nodiscard]] bool CanLieDown();
-}
+}
