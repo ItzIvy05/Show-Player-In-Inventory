@@ -394,12 +394,9 @@ namespace
             FUCK::Unindent();
             EndSection();
 
+            // FUCK's shared camera settings, its speeds under its own Camera Feel header
             BeginSection("$SPII_Advanced"_T);
-            if (FUCK::CollapsingHeader("$SPII_CameraFeel"_T)) {
-                FUCK::Indent();
-                FUCK::DrawCameraSettings(FUCK::CameraSettingsFlags::kSpeeds);
-                FUCK::Unindent();
-            }
+            FUCK::DrawCameraSettings(FUCK::CameraSettingsFlags::kSpeeds);
             EndSection();
 
             FUCK::TableNextColumn();
