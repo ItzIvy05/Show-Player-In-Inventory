@@ -24,6 +24,7 @@ namespace Settings
         bool showMagic         = true;
         bool showContainers    = true;  // chests and bodies
         bool showFollowers     = true;  // a follower's inventory, which shows them
+        bool showGifts         = true;  // giving someone a gift, which shows them
         bool showPickpocket    = true;
         bool showBarter        = true;
         bool showMerchant      = true;  // in barter, the merchant rather than the player
@@ -89,6 +90,7 @@ namespace Settings
 
     // the follower whose inventory is open, shown in the player's place, or nullptr
     [[nodiscard]] RE::Actor* GetFollower();
+    [[nodiscard]] RE::Actor* GetGiftRecipient();
 
     // whoever's being pickpocketed, shown in the player's place, or nullptr
     [[nodiscard]] RE::Actor* GetPickpocketed();

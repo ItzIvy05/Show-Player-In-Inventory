@@ -403,6 +403,7 @@ namespace
             BeginSection("$SPII_Containers"_T);
             menus |= Checkbox("$SPII_ShowContainers"_T, values.showContainers, "$SPII_ShowContainersTT"_T);
             menus |= Checkbox("$SPII_ShowFollowers"_T,  values.showFollowers,  "$SPII_ShowFollowersTT"_T);
+            menus |= Checkbox("$SPII_ShowGifts"_T,      values.showGifts,      "$SPII_ShowGiftsTT"_T);
             menus |= Checkbox("$SPII_ShowPickpocket"_T, values.showPickpocket, "$SPII_ShowPickpocketTT"_T);
             EndSection();
             if (menus) {

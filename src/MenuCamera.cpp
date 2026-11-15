@@ -131,6 +131,7 @@ namespace
             .or_else([&] { return GetMenuListEdge<RE::MagicMenu>(ui); })
             .or_else([&] { return GetMenuListEdge<RE::BarterMenu>(ui); })
             .or_else([&] { return GetMenuListEdge<RE::ContainerMenu>(ui); })
+            .or_else([&] { return GetMenuListEdge<RE::GiftMenu>(ui); })
             .or_else([&] {
                 const ImVec2 display = FUCK::GetDisplaySize();
                 const float  aspect  = display.y > 0.0f ? display.x / display.y : NORMAL_ASPECT;
@@ -182,7 +183,8 @@ namespace
         return IsCursorOverList<RE::InventoryMenu>(ui) ||
                IsCursorOverList<RE::MagicMenu>(ui)     ||
                IsCursorOverList<RE::BarterMenu>(ui)    ||
-               IsCursorOverList<RE::ContainerMenu>(ui) ;
+               IsCursorOverList<RE::ContainerMenu>(ui) ||
+               IsCursorOverList<RE::GiftMenu>(ui)      ;
     }
 
     // the face as the menu caught it. expression mods run on papyrus, which stops in a paused menu, so a face caught mid-blink or mid-expression
@@ -921,10 +923,11 @@ void MenuCamera::Start(std::string_view menuName)
     playerAngleZ = player->GetAngleZ();
     shownMenu = menuName;
 
-    // in a follower's inventory the follower is shown instead, through the player's camera, in barter the merchant, and pickpocketing,
-    // whoever's being robbed
+    // in a follower's inventory the follower is shown instead, through the player's camera, as is whoever's given a gift, in barter the
+    // merchant, and pickpocketing, whoever's being robbed
     const bool container = menuName == RE::ContainerMenu::MENU_NAME;
-    auto* shownFollower = container ? Settings::GetFollower() : nullptr;
+    const bool gift      = menuName == RE::GiftMenu::MENU_NAME;
+    auto* shownFollower = container ? Settings::GetFollower() : gift ? Settings::GetGiftRecipient() : nullptr;
     shadeAllowed = menuName != RE::BarterMenu::MENU_NAME && !shownFollower;
     auto* shownMerchant = menuName == RE::BarterMenu::MENU_NAME && Settings::values.showMerchant && !previewShowsPlayer ? GetMerchant() : nullptr;
     auto* shownVictim = container ? Settings::GetPickpocketed() : nullptr;
@@ -1170,10 +1173,11 @@ void MenuCamera::Start(std::string_view menuName)
 
 
     // the obstruction hiding goes by the same part of the body. not on a dragon, whose framing already shows the rider with some of it.
-    // a merchant always, as across a counter they're seen from the chest up, and a desk's alchemy lab or enchanter. never the player shown
+    // a merchant always, as across a counter they're seen from the chest up, and whoever's given a gift, face to face in a conversation,
+    // and a desk's alchemy lab or enchanter. never the player shown
     // for Apparel Preview, so the piece is seen whole, nor at other benches
     const bool onDragon = riddenRace && riddenRace->data.flags.any(RE::RACE_DATA::Flag::kFlies);
-    upperBodyForced  = shownMerchant || (bench && bench->desk);
+    upperBodyForced  = shownMerchant || (gift && shownFollower) || (bench && bench->desk);
     upperBodyAllowed = !onDragon && !previewShowsPlayer && !crafting;
     const bool upperBody = upperBodyForced || (Settings::values.upperBody && upperBodyAllowed);
     upperBodyFramed  = upperBody;

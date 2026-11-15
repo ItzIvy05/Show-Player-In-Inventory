@@ -22,6 +22,7 @@ namespace
         { "bShowMagic",        &Settings::Values::showMagic },
         { "bShowContainers",   &Settings::Values::showContainers },
         { "bShowFollowers",    &Settings::Values::showFollowers },
+        { "bShowGifts",        &Settings::Values::showGifts },
         { "bShowPickpocket",   &Settings::Values::showPickpocket },
         { "bShowBarter",       &Settings::Values::showBarter },
         { "bShowMerchant",     &Settings::Values::showMerchant },
@@ -106,6 +107,10 @@ namespace Settings
         if (IsCraftingMenu(menuName)) {
             return values.showCrafting;
         }
+        // whoever the gift's for, as with a follower's inventory
+        if (menuName == RE::GiftMenu::MENU_NAME) {
+            return values.showGifts && GetGiftRecipient();
+        }
 
         // chests, bodies and other containers, and a living actor's inventory when it's a follower's or being pickpocketed. anyone else's (a
         // mod opening it) is left alone
@@ -131,7 +136,7 @@ namespace Settings
     bool IsShowableMenu(std::string_view menuName)
     {
         return menuName == RE::InventoryMenu::MENU_NAME || menuName == RE::MagicMenu::MENU_NAME || menuName == RE::BarterMenu::MENU_NAME ||
-               menuName == RE::ContainerMenu::MENU_NAME || IsCraftingMenu(menuName);
+               menuName == RE::ContainerMenu::MENU_NAME || menuName == RE::GiftMenu::MENU_NAME || IsCraftingMenu(menuName);
     }
 
     bool IsCraftingMenu(std::string_view menuName)
@@ -167,6 +172,22 @@ namespace Settings
     RE::Actor* GetFollower()
     {
         return GetContainerActor(RE::ContainerMenu::ContainerMode::kNPCMode);
+    }
+
+    // the gift menu opens from a conversation, so the one given to is who's being talked to, living and built
+    RE::Actor* GetGiftRecipient()
+    {
+        auto* ui = RE::UI::GetSingleton();
+        if (!ui || !ui->IsMenuOpen(RE::GiftMenu::MENU_NAME)) {
+            return nullptr;
+        }
+        auto* topics = RE::MenuTopicManager::GetSingleton();
+        auto ref = topics ? topics->speaker.get() : RE::NiPointer<RE::TESObjectREFR>{};
+        if (!ref && topics) {
+            ref = topics->lastSpeaker.get();
+        }
+        auto* actor = ref ? ref->As<RE::Actor>() : nullptr;
+        return actor && !actor->IsDead() && actor->Get3D(false) ? actor : nullptr;
     }
 
     RE::Actor* GetPickpocketed()
