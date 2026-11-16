@@ -357,8 +357,8 @@ namespace
             MenuCamera::GetSingleton()->ApplyItemHiding();
         }
 
-        // greyed while off, the tabs still free to look through
-        if (FUCK::BeginTabBar("##Tabs")) {
+        // greyed while off, the tabs still free to look through, and kept clear of Enable
+        if (FUCK::BeginTabBarWithTrailing("##Tabs", enableSize.x)) {
             if (FUCK::BeginTabItem("$SPII_TabSettings"_T)) {
                 FUCK::BeginDisabled(!values.enabled);
                 DrawSettingsTab();
