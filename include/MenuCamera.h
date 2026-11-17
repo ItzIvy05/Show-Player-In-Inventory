@@ -44,8 +44,6 @@ private:
     [[nodiscard]] bool IsAnimatedHere(RE::Actor* actor) const;
     [[nodiscard]] std::vector<RE::Actor*> GetShown() const;
 
-    REX::EnumSet<RE::ControlMap::UEFlag, std::uint32_t> disabledControls;
-
     float playerAngleX = 0.0f;
     float playerAngleZ = 0.0f;
 

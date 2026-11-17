@@ -7,12 +7,6 @@
 
 namespace
 {
-    using UEFlag = RE::ControlMap::UEFlag;
-
-    // the controls locked while someone is shown. pov switch and wheel zoom would move the game's camera, and with skyrim souls, looking would
-    // turn the player, which right-drag already does. movement stays on, so they can walk with skyrim souls
-    constexpr std::array CONTROLS{ UEFlag::kPOVSwitch, UEFlag::kWheelZoom, UEFlag::kLooking };
-
     // the body framed from the top of the screen nearly to the bottom, as -1 to 1 from the bottom up
     constexpr float FRAMING_TOP    = 1.0f;
     constexpr float FRAMING_BOTTOM = -0.9f;
@@ -978,17 +972,6 @@ void MenuCamera::Start(std::string_view menuName)
         }
     }
 
-    auto* controlMap = RE::ControlMap::GetSingleton();
-    for (const auto flag : CONTROLS) {
-        if (controlMap->AreControlsEnabled(flag)) {
-            disabledControls.set(flag);
-        }
-    }
-
-    if (disabledControls) {
-        controlMap->ToggleControls(disabledControls.get(), false, false);
-    }
-
     // EnterThirdPerson minus its zoom reset, fov read after the tab camera restores it. first person as it was before, as the switch can
     // reach the perspective cache
     const bool fromFirstPerson = cachedFirstPerson;
@@ -1243,11 +1226,6 @@ void MenuCamera::Stop()
     auto* player = RE::PlayerCharacter::GetSingleton();
     auto* camera = RE::PlayerCamera::GetSingleton();
 
-    if (disabledControls) {
-        RE::ControlMap::GetSingleton()->ToggleControls(disabledControls.get(), true, false);
-        disabledControls.reset();
-    }
-
     // not between the merchant and the player on a restart, which goes straight back to third person, nor from the furniture camera,
     // which was never left
     if (cachedFirstPerson && !restarting && !furnitureBase) {
@@ -1318,16 +1296,6 @@ void MenuCamera::Update(float interval)
         stoppedFor = speed > MOVING_SPEED ? 0.0f : stoppedFor + interval;
         if (stoppedFor >= TURN_AFTER && FUCK::FaceCameraSubject(this, true)) {
             turnOnStop = false;
-        }
-    }
-
-    // a mod can give back controls locked here (a paraglider landing), so they're locked again
-    if (disabledControls) {
-        auto* controlMap = RE::ControlMap::GetSingleton();
-        for (const auto flag : CONTROLS) {
-            if (disabledControls.any(flag) && controlMap->AreControlsEnabled(flag)) {
-                controlMap->ToggleControls(flag, false, false);
-            }
         }
     }
 
