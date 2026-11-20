@@ -454,21 +454,50 @@ namespace
         }
     }
 
-    // moreHUD Inventory Edition's large card follows SkyUI's only as the card changes, so it's moved and sized with it
-    void MoveMoreHUD(RE::GFxMovieView* view, float dx, float dy, float scaleBy)
+    // moreHUD Inventory Edition's overlay container scales when the card's scale changes, and its bounds are kept aligned to the card's
+    // centre and top because MoreHUD IE can reposition its child clips inside _root.AHZItemCardContainer to match itemCard's stage position
+    void ScaleMoreHUD(RE::GFxMovieView* view, float scaleBy)
     {
+        if (std::abs(scaleBy - 1.0f) <= 0.0001f) {
+            return;
+        }
+        RE::GFxValue clip;
+        float scaleX;
+        float scaleY;
+        if (!view->GetVariable(&clip, "_root.AHZItemCardContainer") || !clip.IsDisplayObject() || !GetNumber(clip, "_xscale", scaleX) ||
+            !GetNumber(clip, "_yscale", scaleY)) {
+            return;
+        }
+        clip.SetMember("_xscale", scaleX * scaleBy);
+        clip.SetMember("_yscale", scaleY * scaleBy);
+    }
+
+    void AlignMoreHUD(RE::GFxMovieView* view)
+    {
+        if (!card.hasCentre) {
+            return;
+        }
         RE::GFxValue clip;
         float x;
         float y;
-        float scale;
+        Rect bounds;
         if (!view->GetVariable(&clip, "_root.AHZItemCardContainer") || !clip.IsDisplayObject() || !GetNumber(clip, "_x", x) ||
-            !GetNumber(clip, "_y", y) || !GetNumber(clip, "_xscale", scale)) {
+            !GetNumber(clip, "_y", y) || !GetBounds(view, clip, bounds)) {
             return;
         }
-        clip.SetMember("_x", x + dx);
-        clip.SetMember("_y", y + dy);
-        clip.SetMember("_xscale", scale * scaleBy);
-        clip.SetMember("_yscale", scale * scaleBy);
+
+        const float cardCentreX = card.parentShift + card.x + card.centreOffset * card.scale;
+        const float cardTopY    = card.parentShiftY + card.y + card.topOffset * card.scale;
+        const float ahzCentreX  = (bounds.left + bounds.right) * 0.5f;
+        const float dx          = cardCentreX - ahzCentreX;
+        const float dy          = cardTopY - bounds.top;
+
+        if (std::abs(dx) >= 0.5f) {
+            clip.SetMember("_x", x + dx);
+        }
+        if (std::abs(dy) >= 0.5f) {
+            clip.SetMember("_y", y + dy);
+        }
     }
 
     // a bench's description, moved by its offset from where the menu put it, or with Auto-Adjustment centred over the card, which goes to
@@ -594,7 +623,8 @@ namespace
         }
         LiftForRequirements(view, toY, toScale);
 
-        if (toX == x && toY == y && toScale == scale) {
+        if (std::abs(toX - x) < 0.06f && std::abs(toY - y) < 0.06f && std::abs(toScale - scale) < 0.01f) {
+            AlignMoreHUD(view);
             return;
         }
 
@@ -607,7 +637,8 @@ namespace
         GetNumber(clip, "_x", card.x);
         GetNumber(clip, "_y", card.y);
         GetNumber(clip, "_yscale", card.scale);
-        MoveMoreHUD(view, card.x - x, card.y - y, card.scale / scale);
+        ScaleMoreHUD(view, card.scale / scale);
+        AlignMoreHUD(view);
     }
 
     // stock SkyUI's preview: its height and scale settings, how far down the screen its middle sits with them, and an area to fit it
@@ -855,4 +886,4 @@ namespace ItemDisplay
         PlaceMenuDescription(view, true);
     }
 
-}
+}
