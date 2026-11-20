@@ -113,6 +113,13 @@ namespace
             const ImVec2 size = FUCK::GetWindowSize();
             const ImVec2 pos = FUCK::GetWindowPos();
 
+            // the active theme's window background with higher opacity, so the scene behind doesn't wash out the text
+            ImVec4 bg = FUCK::GetStyleColorVec4(ImGuiCol_WindowBg);
+            bg.w = std::max(bg.w, 0.94f);
+            const ImVec2 bgMin(std::floor(pos.x), std::floor(pos.y));
+            const ImVec2 bgMax(std::floor(pos.x + size.x), std::floor(pos.y + size.y));
+            FUCK::DrawThemedRectFilled(bgMin, bgMax, bg, FUCK::GetStyleVar(ImGuiStyleVar_WindowRounding));
+
             // the padding, from where the content starts, to measure the size the window fits itself to
             const ImVec2 start = FUCK::GetCursorScreenPos();
             const ImVec2 padding(start.x - pos.x, start.y - pos.y);
