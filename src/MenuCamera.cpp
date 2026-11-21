@@ -803,6 +803,21 @@ namespace
 
         static inline REL::Relocation<decltype(CanNotify)> _CanNotify;
     };
+
+    // adjusts the open 3D book model live when settings change while BookMenu is open
+    struct BookMenuHook {
+        static void AdvanceMovie(RE::BookMenu* a_this, float a_interval, std::uint32_t a_currentTime) {
+            _AdvanceMovie(a_this, a_interval, a_currentTime);
+            ItemDisplay::UpdateBookModel(a_this);
+        }
+
+        static void Install() {
+            REL::Relocation<std::uintptr_t> vtbl{RE::BookMenu::VTABLE[0]};
+            _AdvanceMovie = vtbl.write_vfunc(0x5, AdvanceMovie);
+        }
+
+        static inline REL::Relocation<decltype(AdvanceMovie)> _AdvanceMovie;
+    };
 }
 
 void MenuCamera::InstallHooks()
@@ -816,6 +831,7 @@ void MenuCamera::InstallHooks()
     AdvanceMovieHook<RE::CraftingMenu>::Install();
     AdvanceMovieHook<RE::GiftMenu>::Install();
     EquipNotifyHook::Install();
+    BookMenuHook::Install();
 
     logger::info("[MenuCamera] Installed camera state and menu hooks.");
 }
@@ -1191,6 +1207,7 @@ void MenuCamera::Start(std::string_view menuName)
 
     active = true;
     ApplyAnimation();
+    ItemDisplay::UpdateBook();
 
     // defer the tutorial until the initial framing updates finish
     tutorialPending = !Settings::values.tutorialSeen;
@@ -1207,6 +1224,7 @@ void MenuCamera::Stop()
     tutorialPending = false;
     tutorialFrames = 0;
     SettingsUI::HideControls();
+    ItemDisplay::UpdateBook();
     mouseOnList = false;
     SetFrozen(false);
 

@@ -269,9 +269,9 @@ namespace
         FUCK::SetTooltip("$SPII_StartFovTT"_T);
     }
 
-    // live in any item menu open underneath. whole numbers: the position dragged in the movie's pixels, over a whole screen either way,
-    // and the size as a percentage, from 1
-    void ItemSliders(const char* id, float& x, float& y, float& scale, const char* help)
+    // live in any item menu (or book menu) open underneath. whole numbers: the position dragged in the movie's pixels, over a whole
+    // screen either way, and the size as a percentage, from 1
+    bool ItemSliders(const char* id, float& x, float& y, float& scale, const char* help)
     {
         constexpr float MOVIE_HEIGHT = 720.0f;  // the menus' height in the movie's pixels, its width going with the screen's shape
         constexpr float WIDE_SCREEN  = 16.0f / 9.0f;
@@ -306,6 +306,7 @@ namespace
         if (changed) {
             Settings::Save();
         }
+        return changed;
     }
 
     void BeginSection(const char* title)
@@ -342,6 +343,7 @@ namespace
             Settings::Save();
             EventProcessor::GetSingleton()->ApplyLiveSettings();
             MenuCamera::GetSingleton()->ApplyItemHiding();
+            ItemDisplay::UpdateBook();
         }
 
         // greyed while off, the tabs still free to look through, and kept clear of Enable
@@ -463,6 +465,7 @@ namespace
                 camera->ApplyFraming();
                 camera->ResetCamera();
                 camera->ApplyItemHiding();
+                ItemDisplay::UpdateBook();
             }
             FUCK::SetTooltip("$SPII_ResetDefaultsTT"_T);
             EndSection();
@@ -480,6 +483,16 @@ namespace
             if (Checkbox("$SPII_HideItemCard"_T, values.hideItemCard, "$SPII_HideItemCardTT"_T) |
                 Checkbox("$SPII_HideItemPreview"_T, values.hideItemPreview, "$SPII_HideItemPreviewTT"_T)) {
                 camera->ApplyItemHiding();
+            }
+            if (Checkbox("$SPII_AutoAdjustBook"_T, values.autoAdjustBook, "$SPII_AutoAdjustBookTT"_T)) {
+                ItemDisplay::UpdateBook();
+            }
+            if (!values.autoAdjustBook && FUCK::CollapsingHeader("$SPII_BookModel"_T)) {
+                FUCK::Indent();
+                if (ItemSliders("BookModel", values.bookX, values.bookY, values.bookScale, "$SPII_BookModelTT"_T)) {
+                    ItemDisplay::UpdateBook();
+                }
+                FUCK::Unindent();
             }
             Checkbox("$SPII_AutoAdjust"_T, ItemDisplay::AutoAdjustSetting(), "$SPII_AutoAdjustTT"_T);
             static const bool apparelPreview = GetModuleHandleW(L"ApparelPreview.dll") != nullptr;
@@ -526,6 +539,7 @@ namespace
         EventProcessor::GetSingleton()->ApplyLiveSettings();
         camera->ApplyAnimation();
         camera->ApplyFraming();
+        ItemDisplay::UpdateBook();
 
         FUCK::CameraOffsets offsets;
         if (Settings::values.startFov != startFov && camera->HasCamera() && FUCK::IsCameraBodyFramed(camera) &&

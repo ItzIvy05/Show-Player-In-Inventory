@@ -4,6 +4,8 @@
 namespace ItemDisplay
 {
     void Update(RE::GFxMovieView* view);
+    void UpdateBook();
+    void UpdateBookModel(RE::BookMenu* bookMenu);
 
     void OnMenuOpen(std::string_view menuName);
 

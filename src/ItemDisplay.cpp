@@ -1,4 +1,5 @@
 #include "ItemDisplay.h"
+#include "MenuCamera.h"
 #include "Settings.h"
 
 namespace
@@ -96,6 +97,23 @@ namespace
     } };
     std::array<Value, 6> managerValues;  // itemPos x and z, itemScale, and their copies
 
+    Value bookWidthSetting;              // fBookPosWidthPercentage:Interface
+    Value bookHeightSetting;             // fBookPosHeightPercentage:Interface
+    float openedBookWidthPct  = 0.5f;    // what BookMenu opened with, so live changes offset from it cleanly
+    float openedBookHeightPct = 0.445f;
+
+    struct OpenBookModel
+    {
+        RE::NiAVObject* node = nullptr;
+        RE::NiPoint3    basePos{};
+        RE::NiPoint3    lastSetPos{};
+        float           baseScale    = 1.0f;
+        float           lastSetScale = 1.0f;
+        float           readingY     = -195.5f;
+        float           prevBaseY    = 0.0f;
+    };
+    OpenBookModel openBook;
+
     bool GetNumber(const RE::GFxValue& clip, const char* member, float& out)
     {
         RE::GFxValue value;
@@ -132,6 +150,11 @@ namespace
     float PreviewScale()
     {
         return std::max(Settings::values.itemPreviewScale, Settings::MIN_ITEM_SCALE);
+    }
+
+    float BookScale()
+    {
+        return std::max(Settings::values.bookScale, Settings::MIN_ITEM_SCALE);
     }
 
     // the menu's size on screen, from the last time it was read
@@ -203,6 +226,43 @@ namespace
     {
         const float width = visibleWidth > 0.0f ? visibleWidth : 720.0f * Aspect();  // a 720 high movie until it's found
         return width > 0.0f ? -layout.previewX / (PREVIEW_SHARE_PER_UNIT * width) : 0.0f;
+    }
+
+    // on 16:9 the open book goes leftwards into the list area, clear of the character on the right; on wider screens it goes
+    // rightwards to parallel the 3D item preview
+    float AutoBookWidthPct()
+    {
+        constexpr float BOOK_LEFT_PCT = 0.315f;
+
+        const float aspect = Aspect();
+        if (aspect <= 16.0f / 9.0f + 0.05f) {
+            return BOOK_LEFT_PCT;
+        }
+        const auto  layout = GetAutoLayout();
+        const float width  = visibleWidth > 0.0f ? visibleWidth : 720.0f * aspect;
+        return width > 0.0f ? std::clamp(0.5f + layout.previewX / width, 0.5f, 0.9f) : 0.5f;
+    }
+
+    void GetBookTargets(float& outPctX, float& outPctY, float& outScale, float basePctX, float basePctY)
+    {
+        const auto& values = Settings::values;
+        if (!values.enabled || !MenuCamera::GetSingleton()->IsActive()) {
+            outPctX  = basePctX;
+            outPctY  = basePctY;
+            outScale = 1.0f;
+            return;
+        }
+        if (values.autoAdjustBook) {
+            outPctX  = AutoBookWidthPct();
+            outPctY  = basePctY;
+            outScale = 1.0f;
+            return;
+        }
+        const float aspect = Aspect();
+        const float width  = visibleWidth > 0.0f ? visibleWidth : 720.0f * (aspect > 0.0f ? aspect : 16.0f / 9.0f);
+        outPctX  = width > 0.0f ? std::clamp(basePctX + values.bookX / width, 0.05f, 0.95f) : basePctX;
+        outPctY  = std::clamp(basePctY - values.bookY / 720.0f, 0.05f, 0.95f);
+        outScale = BookScale();
     }
 
     bool IsAutoAdjust()
@@ -826,6 +886,106 @@ namespace ItemDisplay
         return itemLayout == Layout::kStock ? Settings::values.autoAdjust : Settings::values.autoAdjustOwn;
     }
 
+    void UpdateBook()
+    {
+        auto* ini        = RE::INISettingCollection::GetSingleton();
+        auto* widthIni   = ini ? ini->GetSetting("fBookPosWidthPercentage:Interface") : nullptr;
+        auto* heightIni  = ini ? ini->GetSetting("fBookPosHeightPercentage:Interface") : nullptr;
+        if (!widthIni || !heightIni) {
+            return;
+        }
+
+        if (!bookWidthSetting.valid || widthIni->data.f != bookWidthSetting.last) {
+            bookWidthSetting = { true, widthIni->data.f, widthIni->data.f };
+        }
+        if (!bookHeightSetting.valid || heightIni->data.f != bookHeightSetting.last) {
+            bookHeightSetting = { true, heightIni->data.f, heightIni->data.f };
+        }
+
+        float targetPctX = bookWidthSetting.base;
+        float targetPctY = bookHeightSetting.base;
+        float targetScale = 1.0f;
+        GetBookTargets(targetPctX, targetPctY, targetScale, bookWidthSetting.base, bookHeightSetting.base);
+
+        Apply(widthIni->data.f, bookWidthSetting, [&](float) { return targetPctX; });
+        Apply(heightIni->data.f, bookHeightSetting, [&](float) { return targetPctY; });
+
+        if (auto* ui = RE::UI::GetSingleton(); !ui || !ui->IsMenuOpen(RE::BookMenu::MENU_NAME)) {
+            openedBookWidthPct  = widthIni->data.f;
+            openedBookHeightPct = heightIni->data.f;
+            openBook            = {};
+        }
+    }
+
+   void UpdateBookModel(RE::BookMenu* bookMenu)
+    {
+        if (!bookMenu) {
+            return;
+        }
+        const auto& rt   = bookMenu->GetRuntimeData();
+        auto*       node = rt.bookModel.get();
+        if (!node) {
+            openBook = {};
+            return;
+        }
+
+        const float dispY = RE::BookMenu::GetDisplayPosition().y;
+        if (openBook.node != node) {
+            const float defaultReadingY = rt.isNote ? -159.72f : -195.5f;
+            openBook = { node, node->local.translate, node->local.translate, node->local.scale, node->local.scale,
+                defaultReadingY, node->local.translate.y };
+        } else {
+            if (node->local.translate != openBook.lastSetPos) {
+                openBook.basePos = node->local.translate;
+            }
+            if (node->local.scale != openBook.lastSetScale) {
+                openBook.baseScale = node->local.scale;
+            }
+            if (!rt.closeMenu && openBook.basePos.y > dispY + 50.0f && std::abs(openBook.basePos.y - openBook.prevBaseY) < 0.001f) {
+                openBook.readingY = openBook.basePos.y;
+            }
+            openBook.prevBaseY = openBook.basePos.y;
+        }
+
+        const float basePctX = bookWidthSetting.valid ? bookWidthSetting.base : 0.5f;
+        const float basePctY = bookHeightSetting.valid ? bookHeightSetting.base : 0.445f;
+        float targetPctX = basePctX;
+        float targetPctY = basePctY;
+        float targetScale = 1.0f;
+        GetBookTargets(targetPctX, targetPctY, targetScale, basePctX, basePctY);
+
+        // ease position offset and custom scale from (0, 1.0) at the 3D preview spot to full effect at the open reading pose
+        const float denom    = openBook.readingY - dispY;
+        const float progress = std::abs(denom) > 1.0f ? std::clamp((openBook.basePos.y - dispY) / denom, 0.0f, 1.0f) : 1.0f;
+
+        // BookMenu's view height per unit depth is ~0.1792, and notes have their local X axis flipped relative to books
+        constexpr float BOOK_HEIGHT_PER_DEPTH = 0.1792f;
+        const float aspect    = Aspect();
+        const float depth     = std::abs(openBook.readingY) > 1.0f ? std::abs(openBook.readingY) : 195.5f;
+        const float unitsH    = BOOK_HEIGHT_PER_DEPTH * depth;
+        const float unitsW    = unitsH * (aspect > 0.0f ? aspect : 16.0f / 9.0f);
+        const float xSign     = rt.isNote ? -1.0f : 1.0f;
+        const RE::NiPoint3 delta{
+            xSign * (targetPctX - openedBookWidthPct) * unitsW * progress,
+            0.0f,
+            -(targetPctY - openedBookHeightPct) * unitsH * progress
+        };
+        const float scaleMult = Lerp(1.0f, targetScale, progress);
+
+        const RE::NiPoint3 desiredPos   = openBook.basePos + delta;
+        const float        desiredScale = openBook.baseScale * scaleMult;
+
+        if (node->local.translate != desiredPos || node->local.scale != desiredScale) {
+            node->local.translate = desiredPos;
+            node->local.scale     = desiredScale;
+            RE::NiUpdateData data{};
+            node->Update(data);
+        }
+
+        openBook.lastSetPos   = desiredPos;
+        openBook.lastSetScale = desiredScale;
+    }
+
     void Update(RE::GFxMovieView* view)
     {
         if (!Settings::values.enabled || !view) {
@@ -863,8 +1023,9 @@ namespace ItemDisplay
             }
         }
 
-        // the preview and its rotation area from the first frame, as they go by the game's settings
+        // the preview, book position and rotation area from the first frame, as they go by the game's settings
         UpdatePreview();
+        UpdateBook();
         UpdateRotationArea(view);
 
         // with Auto-Adjustment, the card is too, as its position across doesn't depend on the menu's layout
