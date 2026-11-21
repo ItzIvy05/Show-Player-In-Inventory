@@ -269,26 +269,6 @@ namespace
         FUCK::SetTooltip("$SPII_StartFovTT"_T);
     }
 
-    // FUCK's offsets on the framing, as right, forward and up, while a menu's open
-    void PositionSliders(MenuCamera* camera)
-    {
-        constexpr float RANGE = 200.0f;  // game units
-
-        FUCK::CameraOffsets offsets;
-        if (!camera->HasCamera() || !FUCK::GetCameraOffsets(camera, offsets)) {
-            FUCK::TextDisabledWrapped("%s", "$SPII_SlidersClosed"_T);
-            return;
-        }
-
-        bool changed = false;
-        changed |= FUCK::SliderFloat("$SPII_SliderX"_T, &offsets.translate.x, -RANGE, RANGE, "%.0f");
-        changed |= FUCK::SliderFloat("$SPII_SliderY"_T, &offsets.translate.y, RANGE, -RANGE, "%.0f");
-        changed |= FUCK::SliderFloat("$SPII_SliderZ"_T, &offsets.translate.z, -RANGE, RANGE, "%.0f");
-        if (changed) {
-            FUCK::SetCameraOffsets(camera, offsets);
-        }
-    }
-
     // live in any item menu open underneath. whole numbers: the position dragged in the movie's pixels, over a whole screen either way,
     // and the size as a percentage, from 1
     void ItemSliders(const char* id, float& x, float& y, float& scale, const char* help)
@@ -432,33 +412,33 @@ namespace
         if (BeginCheckboxes("##Settings")) {
             FUCK::TableNextColumn();
             BeginSection("$SPII_General"_T);
-            Checkbox("$SPII_HideObstructions"_T,     values.hideObstructions, "$SPII_HideObstructionsTT"_T);
-            if (Checkbox("$SPII_Animate"_T,          values.animateCharacter, "$SPII_AnimateTT"_T)) {
+            Checkbox("$SPII_HideObstructions"_T, values.hideObstructions, "$SPII_HideObstructionsTT"_T);
+            if (Checkbox("$SPII_Animate"_T, values.animateCharacter, "$SPII_AnimateTT"_T)) {
                 camera->ApplyAnimation();
             }
-            Checkbox("$SPII_SneakVignette"_T,        values.sneakVignette,    "$SPII_SneakVignetteTT"_T);
-            // dragged, in half the screen's height, either way up to 4 of them. a mouse pixel moves it about a pixel and a half at 1440p
-            constexpr float FRAME_SHIFT_RANGE = 4.0f;
-            constexpr float FRAME_SHIFT_SPEED = 0.002f;
-            if (FUCK::DragFloat("$SPII_FrameShift"_T, &values.frameShift, FRAME_SHIFT_SPEED, -FRAME_SHIFT_RANGE, FRAME_SHIFT_RANGE, "%.3f")) {
-                values.frameShift = std::clamp(values.frameShift, -FRAME_SHIFT_RANGE, FRAME_SHIFT_RANGE);
-                Settings::Save();
-                camera->ApplyFraming();
-            }
-            FUCK::SetTooltip("$SPII_FrameShiftTT"_T);
+            Checkbox("$SPII_SneakVignette"_T, values.sneakVignette, "$SPII_SneakVignetteTT"_T);
             EndSection();
 
             BeginSection("$SPII_Adjust"_T);
             StartFovSlider(camera);
-            if (FUCK::CollapsingHeader("$SPII_Position"_T)) {
-                FUCK::Indent();
-                PositionSliders(camera);
-                FUCK::Unindent();
+            // dragged, in half the screen's height, either way up to 4 of them. a mouse pixel moves it about a pixel and a half at 1440p
+            constexpr float FRAME_SHIFT_RANGE = 4.0f;
+            constexpr float FRAME_SHIFT_SPEED = 0.002f;
+            if (FUCK::DragFloat("$SPII_HorizontalOffset"_T, &values.frameShift, FRAME_SHIFT_SPEED, -FRAME_SHIFT_RANGE, FRAME_SHIFT_RANGE, "%.3f")) {
+                values.frameShift = std::clamp(values.frameShift, -FRAME_SHIFT_RANGE, FRAME_SHIFT_RANGE);
+                Settings::Save();
+                camera->ApplyFraming();
             }
+            FUCK::SetTooltip("$SPII_HorizontalOffsetTT"_T);
+            if (FUCK::DragFloat("$SPII_VerticalOffset"_T, &values.frameShiftY, FRAME_SHIFT_SPEED, -FRAME_SHIFT_RANGE, FRAME_SHIFT_RANGE, "%.3f")) {
+                values.frameShiftY = std::clamp(values.frameShiftY, -FRAME_SHIFT_RANGE, FRAME_SHIFT_RANGE);
+                Settings::Save();
+                camera->ApplyFraming();
+            }
+            FUCK::SetTooltip("$SPII_VerticalOffsetTT"_T);
             EndSection();
 
-            BeginSection("$SPII_Controls"_T);
-            Checkbox("$SPII_CameraControls"_T, values.cameraControls, "$SPII_CameraControlsTT"_T);
+            BeginSection("$SPII_Misc"_T);
             if (FUCK::Button("$SPII_ShowControls"_T)) {
                 SettingsUI::ShowControls();
             }
@@ -467,9 +447,7 @@ namespace
                 FUCK::SameLine();
                 FUCK::DrawCameraHelpMarker(HELP_FLAGS);
             }
-            EndSection();
 
-            BeginSection("$SPII_ResetSection"_T);
             FUCK::BeginDisabled(!FUCK::IsCameraModified(camera));
             if (FUCK::Button("$SPII_ResetCamera"_T)) {
                 camera->ResetCamera();
@@ -477,7 +455,6 @@ namespace
             FUCK::EndDisabled();
             FUCK::SetTooltip("$SPII_ResetCameraTT"_T);
 
-            FUCK::SameLine();
             if (FUCK::Button("$SPII_ResetDefaults"_T)) {
                 Settings::SetDefaults();
                 Settings::Save();
@@ -496,13 +473,7 @@ namespace
                 camera->ApplyUpperBody();
             }
             Checkbox("$SPII_TurnCharacter"_T,  values.turnCharacter,  "$SPII_TurnCharacterTT"_T);
-            Checkbox("$SPII_RememberCamera"_T, values.rememberCamera, "$SPII_RememberCameraTT"_T);
-
-            FUCK::Indent();
-            FUCK::BeginDisabled(!values.rememberCamera);
-            Checkbox("$SPII_RememberFacing"_T, values.rememberFacing, "$SPII_RememberFacingTT"_T);
-            FUCK::EndDisabled();
-            FUCK::Unindent();
+            Checkbox("$SPII_CameraControls"_T, values.cameraControls, "$SPII_CameraControlsTT"_T);
             EndSection();
 
             BeginSection("$SPII_Items"_T);

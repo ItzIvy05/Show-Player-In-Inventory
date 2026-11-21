@@ -168,7 +168,7 @@ namespace
         const float across = bench ? BENCH_ACROSS : FRAMING_ACROSS;
         const float list = listEdge * 2.0f * aspect;
         const float x = list - NORMAL_ASPECT + across * (2.0f * NORMAL_ASPECT - list) + GetFrameShift();
-        return { x / aspect, MIDDLE_Y, HALF_HEIGHT };
+        return { x / aspect, MIDDLE_Y + Settings::values.frameShiftY, HALF_HEIGHT };
     }
 
     bool IsCursorOverList()
@@ -542,20 +542,23 @@ namespace
             const RE::NiPoint3 eye = *chest + right * shot->right + ahead * shot->forward + RE::NiPoint3{ 0.0f, 0.0f, shot->up };
             PlaceCamera(camera, eye, facing + shot->round * RADIANS, shot->down * RADIANS);
 
-            // slid left or right by the frame shift, as framed views are. the shift is in half the screen's height, so
+            // slid horizontally or vertically by the frame shifts, as framed views are. the shifts are in half the screen's height, so
             // it's that much of the view's height where the chest is
             auto* worldCamera = RE::Main::WorldRootCamera();
             const float tanHalfHeight = worldCamera ? worldCamera->GetRuntimeData2().viewFrustum.fTop : 0.0f;
             const auto& rotate = root->local.rotate;
             const RE::NiPoint3 across{ rotate.entry[0][0], rotate.entry[1][0], rotate.entry[2][0] };
             const RE::NiPoint3 forward{ rotate.entry[0][1], rotate.entry[1][1], rotate.entry[2][1] };
+            const RE::NiPoint3 up{ rotate.entry[0][2], rotate.entry[1][2], rotate.entry[2][2] };
             const float depth = (*chest - eye).Dot(forward);
             if (tanHalfHeight <= 0.0f || depth <= 1.0f) {
                 return 0.0f;
             }
             const float perShift = depth * tanHalfHeight;
-            if (const float shift = GetFrameShift(); shift != 0.0f) {
-                root->local.translate -= across * (shift * perShift);
+            const float shiftX = GetFrameShift();
+            const float shiftY = Settings::values.frameShiftY;
+            if (shiftX != 0.0f || shiftY != 0.0f) {
+                root->local.translate -= across * (shiftX * perShift) + up * (shiftY * perShift);
                 RE::NiUpdateData data{};
                 root->Update(data);
             }
@@ -579,6 +582,7 @@ namespace
         root->local.translate = *chest + turn * (view.game.translate - *chest);
         RE::NiUpdateData data{};
         root->Update(data);
+        return 0.0f;
     }
 
     // who the player's talking to, or nullptr
@@ -1094,9 +1098,11 @@ void MenuCamera::Start(std::string_view menuName)
         AimAtMark(shownVictim, player, camera);
     }
     if (bench) {
-        benchShiftScale = PlaceBenchCamera(player, camera, *bench);
-        benchShiftPlaced = GetFrameShift();
-        benchShift = benchShiftPlaced;
+        benchShiftScale   = PlaceBenchCamera(player, camera, *bench);
+        benchShiftPlaced  = GetFrameShift();
+        benchShiftPlacedY = Settings::values.frameShiftY;
+        benchShift        = benchShiftPlaced;
+        benchShiftY       = benchShiftPlacedY;
     }
     if (moving && horse) {
         MoveCameraBehindMount(horse.get(), subject, camera);
@@ -1142,20 +1148,6 @@ void MenuCamera::Start(std::string_view menuName)
     if (fromBehind || seated || riding || holding || shownMerchant || crafting) {
         options.flags |= FUCK::CameraSessionFlags::kNoTurning;
     }
-
-    // opens where the camera was left last time, otherwise from the default framing. not on the move, as that view is from behind and the
-    // remembered one is from the front, nor in containers, on a horse, seated, or in a conversation, as a remembered angle wouldn't suit the
-    // spot, nor for Apparel Preview, which frames the whole body
-    if (Settings::values.rememberCamera && !moving && !mounted && !seated && !talking && !shownMerchant && !previewShowsPlayer && !crafting &&
-        menuName != RE::ContainerMenu::MENU_NAME) {
-        options.flags |= FUCK::CameraSessionFlags::kRememberCamera;
-
-        // and how they were turned, which wins over turning them to face the camera. not holding someone, who'd be seen catching up
-        if (Settings::values.rememberFacing && !holding) {
-            options.flags |= FUCK::CameraSessionFlags::kRememberFacing;
-        }
-    }
-
 
     // the obstruction hiding goes by the same part of the body. not on a dragon, whose framing already shows the rider with some of it.
     // a merchant always, as across a counter they're seen from the chest up, and whoever's given a gift, face to face in a conversation,
@@ -1545,7 +1537,7 @@ void MenuCamera::SetFrozen(bool freeze)
     }
 }
 
-// the body framed afresh, after the frame shift changes. a hand-set bench view is slid across by the change instead, through
+// the body framed afresh, after the frame shifts change. a hand-set bench view is slid across by the changes instead, through
 // FUCK's offsets, so any move of the user's is kept
 void MenuCamera::ApplyFraming()
 {
@@ -1560,12 +1552,15 @@ void MenuCamera::ApplyFraming()
         return;
     }
 
-    const float shift = GetFrameShift();
+    const float shift  = GetFrameShift();
+    const float shiftY = Settings::values.frameShiftY;
     FUCK::CameraOffsets offsets;
-    if (benchShiftScale > 0.0f && shift != benchShift && FUCK::GetCameraOffsets(this, offsets)) {
+    if (benchShiftScale > 0.0f && (shift != benchShift || shiftY != benchShiftY) && FUCK::GetCameraOffsets(this, offsets)) {
         offsets.translate.x -= (shift - benchShift) * benchShiftScale;
+        offsets.translate.z -= (shiftY - benchShiftY) * benchShiftScale;
         FUCK::SetCameraOffsets(this, offsets);
-        benchShift = shift;
+        benchShift  = shift;
+        benchShiftY = shiftY;
     }
 }
 
@@ -1595,8 +1590,9 @@ void MenuCamera::ResetCamera()
         return;
     }
 
-    // a hand-set bench view's back where it was placed, then slid by any change to the frame shift since
-    benchShift = benchShiftPlaced;
+    // a hand-set bench view's back where it was placed, then slid by any changes to the frame shifts since
+    benchShift  = benchShiftPlaced;
+    benchShiftY = benchShiftPlacedY;
     ApplyFraming();
 }
 

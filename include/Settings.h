@@ -11,8 +11,6 @@ namespace Settings
         bool enabled           = true;
         bool animateCharacter  = true;
         bool turnCharacter     = false;
-        bool rememberCamera    = false;
-        bool rememberFacing    = false;
         bool hideObstructions  = true;
         bool sneakVignette     = true;
         bool upperBody         = false;
@@ -40,8 +38,9 @@ namespace Settings
         float itemPreviewScale = 1.0f;
         float benchLabelX      = 0.0f;  // a crafting bench's description, across
 
-        // how much the player's moved horizontally, away from the item list
+        // how much the player's moved horizontally and vertically from the default framing
         float frameShift       = 0.0f;
+        float frameShiftY      = 0.0f;
 
         // the field of view framed menus open at, narrower than the game's so the player isn't stretched at the screen's edge
         float startFov         = 50.0f;

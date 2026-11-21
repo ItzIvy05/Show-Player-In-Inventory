@@ -47,21 +47,23 @@ private:
     float playerAngleX = 0.0f;
     float playerAngleZ = 0.0f;
 
-    bool  pitchLevelled    = false;  // the player's look was levelled, to put back
-    bool  merchantShown    = false;  // a merchant in barter, whose counter and face are left alone
-    bool  hidingPlayer     = false;  // the player's kept hidden, from in front of a merchant
-    bool  furnitureBase    = false;  // FUCK's controls over the furniture camera (a crafting menu), which is never left
-    bool  benchFraming     = false;  // framed as at a bench, nearer the list (see GetFraming)
-    float framingMargin    = 0.0f;   // and the room round it, 0 for FUCK's
-    bool  benchPlaced      = false;  // a bench camera set by hand, so not framed
-    float benchShiftScale  = 0.0f;   // and how far the frame shift slides it per unit, 0 when it can't
-    float benchShiftPlaced = 0.0f;   // the shift it was placed with
-    float benchShift       = 0.0f;   // and the shift it's slid to since
-    bool  tutorialPending  = false;  // wait for initial framing updates
-    bool  upperBodyForced  = false;  // framed from the waist up whatever the setting (a merchant, a desk)
-    bool  upperBodyAllowed = false;  // and whether the setting can have it here (not a dragon, Apparel Preview or a bench)
-    bool  upperBodyFramed  = false;  // what the session's framing takes in now
-    int   tutorialFrames   = 0;
+    bool  pitchLevelled     = false;  // the player's look was levelled, to put back
+    bool  merchantShown     = false;  // a merchant in barter, whose counter and face are left alone
+    bool  hidingPlayer      = false;  // the player's kept hidden, from in front of a merchant
+    bool  furnitureBase     = false;  // FUCK's controls over the furniture camera (a crafting menu), which is never left
+    bool  benchFraming      = false;  // framed as at a bench, nearer the list (see GetFraming)
+    float framingMargin     = 0.0f;   // and the room round it, 0 for FUCK's
+    bool  benchPlaced       = false;  // a bench camera set by hand, so not framed
+    float benchShiftScale   = 0.0f;   // and how far the frame shift slides it per unit, 0 when it can't
+    float benchShiftPlaced  = 0.0f;   // the shifts it was placed with
+    float benchShiftPlacedY = 0.0f;
+    float benchShift        = 0.0f;   // and the shifts it's slid to since
+    float benchShiftY       = 0.0f;
+    bool  tutorialPending   = false;  // wait for initial framing updates
+    bool  upperBodyForced   = false;  // framed from the waist up whatever the setting (a merchant, a desk)
+    bool  upperBodyAllowed  = false;  // and whether the setting can have it here (not a dragon, Apparel Preview or a bench)
+    bool  upperBodyFramed   = false;  // what the session's framing takes in now
+    int   tutorialFrames    = 0;
 
     std::vector<RE::NiPointer<RE::NiAVObject>> hiddenParts;  // and the parts of them hidden here, to show again
 
