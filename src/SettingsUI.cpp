@@ -364,7 +364,7 @@ namespace
         }
     }
 
-    // which menus show someone, taking effect in the one that's open too, and the camera's speeds
+   // which menus show someone, taking effect in the one that's open too, and the camera's speeds
     void DrawOtherTab()
     {
         auto& values = Settings::values;
@@ -383,11 +383,6 @@ namespace
             FUCK::Unindent();
             EndSection();
 
-            // FUCK's shared camera settings, its speeds under its own Camera Feel header
-            BeginSection("$SPII_Advanced"_T);
-            FUCK::DrawCameraSettings(FUCK::CameraSettingsFlags::kSpeeds);
-            EndSection();
-
             FUCK::TableNextColumn();
             BeginSection("$SPII_Containers"_T);
             menus |= Checkbox("$SPII_ShowContainers"_T, values.showContainers, "$SPII_ShowContainersTT"_T);
@@ -396,6 +391,14 @@ namespace
             menus |= Checkbox("$SPII_ShowPickpocket"_T, values.showPickpocket, "$SPII_ShowPickpocketTT"_T);
             EndSection();
 
+            FUCK::TableNextRow();
+            FUCK::TableNextColumn();
+            // FUCK's shared camera settings, its speeds under its own Camera Feel header
+            BeginSection("$SPII_Advanced"_T);
+            FUCK::DrawCameraSettings(FUCK::CameraSettingsFlags::kSpeeds);
+            EndSection();
+
+            FUCK::TableNextColumn();
             BeginSection("$SPII_Combat"_T);
             menus |= Checkbox("$SPII_ShowInCombat"_T, values.showInCombat, "$SPII_ShowInCombatTT"_T);
             EndSection();
