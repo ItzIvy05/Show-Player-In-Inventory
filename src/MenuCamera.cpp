@@ -1139,10 +1139,11 @@ void MenuCamera::Start(std::string_view menuName)
     if (shownVictim) {
         options.alsoFramed = player;
     }
-    // no keyboard camera keys, as the menu uses them for its list and tabs. smp cloth and hair keep moving in a paused menu
-    options.flags = FUCK::CameraSessionFlags::kResumable | FUCK::CameraSessionFlags::kNoKeyboard | FUCK::CameraSessionFlags::kRunPhysics;
+    // No keyboard camera keys while the menu is using them. Physics and effects keep moving in a paused menu.
+    using Flags = FUCK::CameraSessionFlags;
+    options.flags = Flags::kResumable | Flags::kNoKeyboard | Flags::kRunPhysics | Flags::kRunEffects;
     // the one shown faces the camera, so their head would turn round to look where it looks
-    options.flags |= FUCK::CameraSessionFlags::kHoldHeadStill;
+    options.flags |= Flags::kHoldHeadStill;
     if (!moving && turnCharacter) {
         options.flags |= FUCK::CameraSessionFlags::kFaceCamera;
     }
@@ -1298,9 +1299,12 @@ void MenuCamera::Update(float interval)
         return;
     }
 
-    // the view stays behind someone moving as the menu opens, so once they've stopped for a moment they're turned to face it, the view set
-    // level in front of them, as it's still tilted as they ran. only with skyrim souls, as a paused menu keeps their run going
-    if (turnOnStop) {
+    const bool paused = RE::UI::GetSingleton()->GameIsPaused();
+
+    // The view stays behind someone moving as the menu opens. In an unpaused menu, turn them to face it once they stop.
+    if (turnOnStop && (!Settings::values.turnOnStop || paused)) {
+        stoppedFor = 0.0f;
+    } else if (turnOnStop) {
         auto* process = RE::PlayerCharacter::GetSingleton()->GetActorRuntimeData().currentProcess;
         const float speed = process && process->middleHigh ? process->middleHigh->currentMovementSpeed : 0.0f;
         stoppedFor = speed > MOVING_SPEED ? 0.0f : stoppedFor + interval;
@@ -1314,7 +1318,6 @@ void MenuCamera::Update(float interval)
 
     // a paused world skips the animation and scene update of the one shown, their horse, and anyone they hold, so it's done here (see
     // IsAnimatedHere for who's left out). with skyrim souls the game runs it itself. the horse first, as the rider sits on it
-    const bool paused = RE::UI::GetSingleton()->GameIsPaused();
     const auto shown = GetShown();
     if (!playerFrozen && paused) {
         for (auto* actor : shown) {

@@ -399,8 +399,12 @@ namespace
             EndSection();
 
             FUCK::TableNextColumn();
-            BeginSection("$SPII_Combat"_T);
+            BeginSection("$SPII_Etc"_T);
             menus |= Checkbox("$SPII_ShowInCombat"_T, values.showInCombat, "$SPII_ShowInCombatTT"_T);
+            static const bool skyrimSouls = GetModuleHandleW(L"SkyrimSoulsRE.dll") != nullptr;
+            if (skyrimSouls) {
+                Checkbox("$SPII_TurnOnStop"_T, values.turnOnStop, "$SPII_TurnOnStopTT"_T);
+            }
             EndSection();
             if (menus) {
                 EventProcessor::GetSingleton()->ApplyLiveSettings();
