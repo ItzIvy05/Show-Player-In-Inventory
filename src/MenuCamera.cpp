@@ -1,4 +1,6 @@
 #include "MenuCamera.h"
+
+#include "EventProcessor.h"
 #include "ItemDisplay.h"
 #include "SettingsUI.h"
 
@@ -747,6 +749,9 @@ namespace
         {
             _AdvanceMovie(a_this, a_interval, a_currentTime);
             ItemDisplay::Update(a_this->uiMovie.get());
+            if constexpr (std::is_same_v<T, RE::ContainerMenu>) {
+                MenuCamera::GetSingleton()->RetryContainerStart();
+            }
             MenuCamera::GetSingleton()->Update(a_interval);
         }
 
@@ -884,7 +889,9 @@ void MenuCamera::OnPerspectiveUpdate(bool firstPerson)
         if (!firstPerson) {
             SKSE::GetTaskInterface()->AddTask([] {
                 auto* camera = RE::PlayerCamera::GetSingleton();
-                if (camera->currentState && camera->currentState->id == RE::CameraState::kThirdPerson) {
+                auto* player = RE::PlayerCharacter::GetSingleton();
+                if (player && camera && !MenuCamera::GetSingleton()->IsActive() && !player->IsOnMount() && !GetWorkbench(player) &&
+                    camera->currentState && camera->currentState->id == RE::CameraState::kThirdPerson) {
                     camera->ForceFirstPerson();
                 }
             });
@@ -898,12 +905,23 @@ void MenuCamera::OnPerspectiveUpdate(bool firstPerson)
 
 void MenuCamera::Start(std::string_view menuName)
 {
+    retryContainer = false;
     if (active) {
+        // Inventory and magic share a view. A bench needs its own subject, base and framing.
+        if (menuName != shownMenu && (Settings::IsCraftingMenu(menuName) || Settings::IsCraftingMenu(shownMenu))) {
+            previewShowsPlayer = false;
+            previewOffFor = 0.0f;
+            ApplyItemHiding();
+            Restart(std::string(menuName));
+        }
         return;
     }
 
     auto* player = RE::PlayerCharacter::GetSingleton();
     auto* camera = RE::PlayerCamera::GetSingleton();
+    if (!player || !camera || !camera->currentState) {
+        return;
+    }
 
     // not while sitting down or getting up, and lying down only with GoToBed. a rider counts as sitting to the game, so riding is told apart
     // from a seat, and lying down is told from the pose, as a bed can report either state
@@ -925,6 +943,8 @@ void MenuCamera::Start(std::string_view menuName)
     // and in combat only if asked
     const bool fighting = !Settings::values.showInCombat && player->IsInCombat();
     if (!allowed || ownCamera || scripted || fighting) {
+        // Looting animations may briefly own the view or be partway into their pose when the container opens.
+        retryContainer = menuName == RE::ContainerMenu::MENU_NAME && !fighting && !lying && (!settled || scripted);
         return;
     }
     furnitureBase = atFurnitureCamera;
@@ -979,7 +999,7 @@ void MenuCamera::Start(std::string_view menuName)
         process->ClearActionHeadtrackTarget(true);
 
         // they carry on moving, as with skyrim souls they can walk on through the menu, and a paused menu keeps their run going
-        moving = process->middleHigh->currentMovementSpeed > MOVING_SPEED;
+        moving = process->middleHigh && process->middleHigh->currentMovementSpeed > MOVING_SPEED;
     }
 
     // a horse on the move counts too. a flying mount (a dragon) is left out: it flies itself and is always moving, so counting it would
@@ -995,7 +1015,17 @@ void MenuCamera::Start(std::string_view menuName)
     // EnterThirdPerson minus its zoom reset, fov read after the tab camera restores it. first person as it was before, as the switch can
     // reach the perspective cache
     const bool fromFirstPerson = cachedFirstPerson;
-    if (!furnitureBase && camera->currentState->id < RE::CameraState::kThirdPerson) {
+    const auto state = camera->currentState->id;
+    const bool ridingCamera = mounted || state == RE::CameraState::kMount || state == RE::CameraState::kDragon;
+    if (ridingCamera || furnitureBase) {
+        if (restarting && furnitureBase && restoreFirstPerson) {
+            firstPersonAfterBench = true;
+        }
+        restoreFirstPerson = false;
+    } else if (!restarting) {
+        restoreFirstPerson = state == RE::CameraState::kFirstPerson || cachedFirstPerson;
+    }
+    if (!ridingCamera && !furnitureBase && state < RE::CameraState::kThirdPerson) {
         camera->SetState(camera->cameraStates[RE::CameraState::kThirdPerson].get());
         camera->Update();
     }
@@ -1204,6 +1234,9 @@ void MenuCamera::Start(std::string_view menuName)
 
     if (!FUCK::BeginCameraSession(options)) {
         logger::warn("[MenuCamera] FUCK's camera wouldn't start.");
+        active = true;  // let Stop undo the setup above
+        Stop();
+        return;
     }
 
     active = true;
@@ -1215,8 +1248,48 @@ void MenuCamera::Start(std::string_view menuName)
     tutorialFrames = 0;
 }
 
+void MenuCamera::RetryContainerStart()
+{
+    if (!retryContainer) {
+        return;
+    }
+    auto* player = RE::PlayerCharacter::GetSingleton();
+    const auto* controls = RE::PlayerControls::GetSingleton();
+    if (!player || (controls && controls->data.povScriptMode)) {
+        return;
+    }
+    const auto pose = player->AsActorState()->GetSitSleepState();
+    if (pose != RE::SIT_SLEEP_STATE::kNormal && pose != RE::SIT_SLEEP_STATE::kIsSitting && pose != RE::SIT_SLEEP_STATE::kIsSleeping) {
+        return;
+    }
+    retryContainer = false;
+    EventProcessor::GetSingleton()->ApplyLiveSettings();
+}
+
+void MenuCamera::RestorePerspective()
+{
+    if (!std::exchange(restoreFirstPerson, false)) {
+        return;
+    }
+    auto* player = RE::PlayerCharacter::GetSingleton();
+    auto* camera = RE::PlayerCamera::GetSingleton();
+    if (!player || !camera || !camera->currentState || player->IsOnMount()) {
+        return;
+    }
+    const auto state = camera->currentState->id;
+    if (state == RE::CameraState::kMount || state == RE::CameraState::kDragon) {
+        return;
+    }
+    if (GetWorkbench(player)) {
+        firstPersonAfterBench = true;
+    } else if (state == RE::CameraState::kThirdPerson || state == RE::CameraState::kTween) {
+        camera->ForceFirstPerson();
+    }
+}
+
 void MenuCamera::Stop()
 {
+    retryContainer = false;
     if (!active) {
         return;
     }
@@ -1239,13 +1312,8 @@ void MenuCamera::Stop()
 
     // not between the merchant and the player on a restart, which goes straight back to third person, nor from the furniture camera,
     // which was never left
-    if (cachedFirstPerson && !restarting && !furnitureBase) {
-        // at a workbench, once the player's left it (see OnPerspectiveUpdate), as switching while they get up breaks Improved Camera
-        if (GetWorkbench(player)) {
-            firstPersonAfterBench = true;
-        } else {
-            camera->ForceFirstPerson();
-        }
+    if (!restarting) {
+        RestorePerspective();
     }
     furnitureBase = false;
     benchPlaced = false;
@@ -1408,7 +1476,7 @@ bool MenuCamera::FollowApparelPreview(float interval)
     if (previewing && merchantShown) {
         previewShowsPlayer = true;
         previewOffFor = 0.0f;
-        Restart();
+        Restart(shownMenu);
         ApplyItemHiding();
         return true;
     }
@@ -1417,7 +1485,7 @@ bool MenuCamera::FollowApparelPreview(float interval)
     if (previewShowsPlayer && previewOffFor >= BACK_AFTER) {
         previewShowsPlayer = false;
         ApplyItemHiding();
-        Restart();
+        Restart(shownMenu);
         return true;
     }
 
@@ -1438,9 +1506,8 @@ void MenuCamera::ApplyItemHiding()
 
 // shows someone else in the same menu: everything goes back, then is set up again, staying in third person between. the first-person cache
 // holds still, as putting the camera back would otherwise record third person in it
-void MenuCamera::Restart()
+void MenuCamera::Restart(std::string menuName)
 {
-    const std::string menuName = shownMenu;
     const bool wasCacheFrozen = cacheFrozen;
     cacheFrozen = true;
     restarting = true;
@@ -1450,8 +1517,8 @@ void MenuCamera::Restart()
     cacheFrozen = wasCacheFrozen;
 
     // if it can't start again (combat began), first person comes back as a close would
-    if (!active && cachedFirstPerson) {
-        RE::PlayerCamera::GetSingleton()->ForceFirstPerson();
+    if (!active) {
+        RestorePerspective();
     }
 }
 

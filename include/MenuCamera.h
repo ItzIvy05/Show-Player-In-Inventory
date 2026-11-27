@@ -14,6 +14,7 @@ public:
     void        Start(std::string_view menuName);
     void        Stop();
     void        Update(float interval);
+    void        RetryContainerStart();
     void        ResetCamera();
     void        ApplyFraming();
     void        ApplyUpperBody();
@@ -37,7 +38,8 @@ private:
     bool FollowApparelPreview(float interval);
     void UpdateShade(float interval);
     void RemoveShade();
-    void Restart();
+    void Restart(std::string menuName);
+    void RestorePerspective();
     void HidePlayer();
     void ShowPlayer();
     
@@ -105,10 +107,12 @@ private:
     RE::ActorHandle partner;
     float worldFOV = 0.0f;
 
-    bool active            = false;
-    bool cachedFirstPerson = false;
-    bool cacheFrozen       = false;
-    bool playerFrozen      = false;
+    bool active             = false;
+    bool cachedFirstPerson  = false;
+    bool restoreFirstPerson = false;  // this session owes the player a return to first person
+    bool retryContainer     = false;
+    bool cacheFrozen        = false;
+    bool playerFrozen       = false;
 
     bool firstPersonAfterBench = false;  // back to first person once the player's left a workbench
 
