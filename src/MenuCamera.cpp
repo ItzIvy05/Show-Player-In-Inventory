@@ -1,4 +1,6 @@
 #include "MenuCamera.h"
+
+#include "EventProcessor.h"
 #include "ItemDisplay.h"
 #include "SettingsUI.h"
 
@@ -7,12 +9,6 @@
 
 namespace
 {
-    using UEFlag = RE::ControlMap::UEFlag;
-
-    // the controls locked while someone is shown. pov switch and wheel zoom would move the game's camera, and with skyrim souls, looking would
-    // turn the player, which right-drag already does. movement stays on, so they can walk with skyrim souls
-    constexpr std::array CONTROLS{ UEFlag::kPOVSwitch, UEFlag::kWheelZoom, UEFlag::kLooking };
-
     // the body framed from the top of the screen nearly to the bottom, as -1 to 1 from the bottom up
     constexpr float FRAMING_TOP    = 1.0f;
     constexpr float FRAMING_BOTTOM = -0.9f;
@@ -131,6 +127,7 @@ namespace
             .or_else([&] { return GetMenuListEdge<RE::MagicMenu>(ui); })
             .or_else([&] { return GetMenuListEdge<RE::BarterMenu>(ui); })
             .or_else([&] { return GetMenuListEdge<RE::ContainerMenu>(ui); })
+            .or_else([&] { return GetMenuListEdge<RE::GiftMenu>(ui); })
             .or_else([&] {
                 const ImVec2 display = FUCK::GetDisplaySize();
                 const float  aspect  = display.y > 0.0f ? display.x / display.y : NORMAL_ASPECT;
@@ -173,7 +170,7 @@ namespace
         const float across = bench ? BENCH_ACROSS : FRAMING_ACROSS;
         const float list = listEdge * 2.0f * aspect;
         const float x = list - NORMAL_ASPECT + across * (2.0f * NORMAL_ASPECT - list) + GetFrameShift();
-        return { x / aspect, MIDDLE_Y, HALF_HEIGHT };
+        return { x / aspect, MIDDLE_Y + Settings::values.frameShiftY, HALF_HEIGHT };
     }
 
     bool IsCursorOverList()
@@ -182,7 +179,8 @@ namespace
         return IsCursorOverList<RE::InventoryMenu>(ui) ||
                IsCursorOverList<RE::MagicMenu>(ui)     ||
                IsCursorOverList<RE::BarterMenu>(ui)    ||
-               IsCursorOverList<RE::ContainerMenu>(ui) ;
+               IsCursorOverList<RE::ContainerMenu>(ui) ||
+               IsCursorOverList<RE::GiftMenu>(ui)      ;
     }
 
     // the face as the menu caught it. expression mods run on papyrus, which stops in a paused menu, so a face caught mid-blink or mid-expression
@@ -546,20 +544,23 @@ namespace
             const RE::NiPoint3 eye = *chest + right * shot->right + ahead * shot->forward + RE::NiPoint3{ 0.0f, 0.0f, shot->up };
             PlaceCamera(camera, eye, facing + shot->round * RADIANS, shot->down * RADIANS);
 
-            // slid left or right by the frame shift, as framed views are. the shift is in half the screen's height, so
+            // slid horizontally or vertically by the frame shifts, as framed views are. the shifts are in half the screen's height, so
             // it's that much of the view's height where the chest is
             auto* worldCamera = RE::Main::WorldRootCamera();
             const float tanHalfHeight = worldCamera ? worldCamera->GetRuntimeData2().viewFrustum.fTop : 0.0f;
             const auto& rotate = root->local.rotate;
             const RE::NiPoint3 across{ rotate.entry[0][0], rotate.entry[1][0], rotate.entry[2][0] };
             const RE::NiPoint3 forward{ rotate.entry[0][1], rotate.entry[1][1], rotate.entry[2][1] };
+            const RE::NiPoint3 up{ rotate.entry[0][2], rotate.entry[1][2], rotate.entry[2][2] };
             const float depth = (*chest - eye).Dot(forward);
             if (tanHalfHeight <= 0.0f || depth <= 1.0f) {
                 return 0.0f;
             }
             const float perShift = depth * tanHalfHeight;
-            if (const float shift = GetFrameShift(); shift != 0.0f) {
-                root->local.translate -= across * (shift * perShift);
+            const float shiftX = GetFrameShift();
+            const float shiftY = Settings::values.frameShiftY;
+            if (shiftX != 0.0f || shiftY != 0.0f) {
+                root->local.translate -= across * (shiftX * perShift) + up * (shiftY * perShift);
                 RE::NiUpdateData data{};
                 root->Update(data);
             }
@@ -583,6 +584,7 @@ namespace
         root->local.translate = *chest + turn * (view.game.translate - *chest);
         RE::NiUpdateData data{};
         root->Update(data);
+        return 0.0f;
     }
 
     // who the player's talking to, or nullptr
@@ -747,6 +749,9 @@ namespace
         {
             _AdvanceMovie(a_this, a_interval, a_currentTime);
             ItemDisplay::Update(a_this->uiMovie.get());
+            if constexpr (std::is_same_v<T, RE::ContainerMenu>) {
+                MenuCamera::GetSingleton()->RetryContainerStart();
+            }
             MenuCamera::GetSingleton()->Update(a_interval);
         }
 
@@ -803,6 +808,21 @@ namespace
 
         static inline REL::Relocation<decltype(CanNotify)> _CanNotify;
     };
+
+    // adjusts the open 3D book model live when settings change while BookMenu is open
+    struct BookMenuHook {
+        static void AdvanceMovie(RE::BookMenu* a_this, float a_interval, std::uint32_t a_currentTime) {
+            _AdvanceMovie(a_this, a_interval, a_currentTime);
+            ItemDisplay::UpdateBookModel(a_this);
+        }
+
+        static void Install() {
+            REL::Relocation<std::uintptr_t> vtbl{RE::BookMenu::VTABLE[0]};
+            _AdvanceMovie = vtbl.write_vfunc(0x5, AdvanceMovie);
+        }
+
+        static inline REL::Relocation<decltype(AdvanceMovie)> _AdvanceMovie;
+    };
 }
 
 void MenuCamera::InstallHooks()
@@ -816,6 +836,7 @@ void MenuCamera::InstallHooks()
     AdvanceMovieHook<RE::CraftingMenu>::Install();
     AdvanceMovieHook<RE::GiftMenu>::Install();
     EquipNotifyHook::Install();
+    BookMenuHook::Install();
 
     logger::info("[MenuCamera] Installed camera state and menu hooks.");
 }
@@ -868,7 +889,9 @@ void MenuCamera::OnPerspectiveUpdate(bool firstPerson)
         if (!firstPerson) {
             SKSE::GetTaskInterface()->AddTask([] {
                 auto* camera = RE::PlayerCamera::GetSingleton();
-                if (camera->currentState && camera->currentState->id == RE::CameraState::kThirdPerson) {
+                auto* player = RE::PlayerCharacter::GetSingleton();
+                if (player && camera && !MenuCamera::GetSingleton()->IsActive() && !player->IsOnMount() && !GetWorkbench(player) &&
+                    camera->currentState && camera->currentState->id == RE::CameraState::kThirdPerson) {
                     camera->ForceFirstPerson();
                 }
             });
@@ -882,12 +905,23 @@ void MenuCamera::OnPerspectiveUpdate(bool firstPerson)
 
 void MenuCamera::Start(std::string_view menuName)
 {
+    retryContainer = false;
     if (active) {
+        // Inventory and magic share a view. A bench needs its own subject, base and framing.
+        if (menuName != shownMenu && (Settings::IsCraftingMenu(menuName) || Settings::IsCraftingMenu(shownMenu))) {
+            previewShowsPlayer = false;
+            previewOffFor = 0.0f;
+            ApplyItemHiding();
+            Restart(std::string(menuName));
+        }
         return;
     }
 
     auto* player = RE::PlayerCharacter::GetSingleton();
     auto* camera = RE::PlayerCamera::GetSingleton();
+    if (!player || !camera || !camera->currentState) {
+        return;
+    }
 
     // not while sitting down or getting up, and lying down only with GoToBed. a rider counts as sitting to the game, so riding is told apart
     // from a seat, and lying down is told from the pose, as a bed can report either state
@@ -906,7 +940,11 @@ void MenuCamera::Start(std::string_view menuName)
     // nor while a script holds the view, as in a scene
     const auto* controls = RE::PlayerControls::GetSingleton();
     const bool scripted = controls && controls->data.povScriptMode;
-    if (!allowed || ownCamera || scripted) {
+    // and in combat only if asked
+    const bool fighting = !Settings::values.showInCombat && player->IsInCombat();
+    if (!allowed || ownCamera || scripted || fighting) {
+        // Looting animations may briefly own the view or be partway into their pose when the container opens.
+        retryContainer = menuName == RE::ContainerMenu::MENU_NAME && !fighting && !lying && (!settled || scripted);
         return;
     }
     furnitureBase = atFurnitureCamera;
@@ -921,10 +959,11 @@ void MenuCamera::Start(std::string_view menuName)
     playerAngleZ = player->GetAngleZ();
     shownMenu = menuName;
 
-    // in a follower's inventory the follower is shown instead, through the player's camera, in barter the merchant, and pickpocketing,
-    // whoever's being robbed
+    // in a follower's inventory the follower is shown instead, through the player's camera, as is whoever's given a gift, in barter the
+    // merchant, and pickpocketing, whoever's being robbed
     const bool container = menuName == RE::ContainerMenu::MENU_NAME;
-    auto* shownFollower = container ? Settings::GetFollower() : nullptr;
+    const bool gift      = menuName == RE::GiftMenu::MENU_NAME;
+    auto* shownFollower = container ? Settings::GetFollower() : gift ? Settings::GetGiftRecipient() : nullptr;
     shadeAllowed = menuName != RE::BarterMenu::MENU_NAME && !shownFollower;
     auto* shownMerchant = menuName == RE::BarterMenu::MENU_NAME && Settings::values.showMerchant && !previewShowsPlayer ? GetMerchant() : nullptr;
     auto* shownVictim = container ? Settings::GetPickpocketed() : nullptr;
@@ -960,7 +999,7 @@ void MenuCamera::Start(std::string_view menuName)
         process->ClearActionHeadtrackTarget(true);
 
         // they carry on moving, as with skyrim souls they can walk on through the menu, and a paused menu keeps their run going
-        moving = process->middleHigh->currentMovementSpeed > MOVING_SPEED;
+        moving = process->middleHigh && process->middleHigh->currentMovementSpeed > MOVING_SPEED;
     }
 
     // a horse on the move counts too. a flying mount (a dragon) is left out: it flies itself and is always moving, so counting it would
@@ -973,21 +1012,20 @@ void MenuCamera::Start(std::string_view menuName)
         }
     }
 
-    auto* controlMap = RE::ControlMap::GetSingleton();
-    for (const auto flag : CONTROLS) {
-        if (controlMap->AreControlsEnabled(flag)) {
-            disabledControls.set(flag);
-        }
-    }
-
-    if (disabledControls) {
-        controlMap->ToggleControls(disabledControls.get(), false, false);
-    }
-
     // EnterThirdPerson minus its zoom reset, fov read after the tab camera restores it. first person as it was before, as the switch can
     // reach the perspective cache
     const bool fromFirstPerson = cachedFirstPerson;
-    if (!furnitureBase && camera->currentState->id < RE::CameraState::kThirdPerson) {
+    const auto state = camera->currentState->id;
+    const bool ridingCamera = mounted || state == RE::CameraState::kMount || state == RE::CameraState::kDragon;
+    if (ridingCamera || furnitureBase) {
+        if (restarting && furnitureBase && restoreFirstPerson) {
+            firstPersonAfterBench = true;
+        }
+        restoreFirstPerson = false;
+    } else if (!restarting) {
+        restoreFirstPerson = state == RE::CameraState::kFirstPerson || cachedFirstPerson;
+    }
+    if (!ridingCamera && !furnitureBase && state < RE::CameraState::kThirdPerson) {
         camera->SetState(camera->cameraStates[RE::CameraState::kThirdPerson].get());
         camera->Update();
     }
@@ -1106,9 +1144,11 @@ void MenuCamera::Start(std::string_view menuName)
         AimAtMark(shownVictim, player, camera);
     }
     if (bench) {
-        benchShiftScale = PlaceBenchCamera(player, camera, *bench);
-        benchShiftPlaced = GetFrameShift();
-        benchShift = benchShiftPlaced;
+        benchShiftScale   = PlaceBenchCamera(player, camera, *bench);
+        benchShiftPlaced  = GetFrameShift();
+        benchShiftPlacedY = Settings::values.frameShiftY;
+        benchShift        = benchShiftPlaced;
+        benchShiftY       = benchShiftPlacedY;
     }
     if (moving && horse) {
         MoveCameraBehindMount(horse.get(), subject, camera);
@@ -1129,10 +1169,11 @@ void MenuCamera::Start(std::string_view menuName)
     if (shownVictim) {
         options.alsoFramed = player;
     }
-    // no keyboard camera keys, as the menu uses them for its list and tabs. smp cloth and hair keep moving in a paused menu
-    options.flags = FUCK::CameraSessionFlags::kResumable | FUCK::CameraSessionFlags::kNoKeyboard | FUCK::CameraSessionFlags::kRunPhysics;
+    // No keyboard camera keys while the menu is using them. Physics and effects keep moving in a paused menu.
+    using Flags = FUCK::CameraSessionFlags;
+    options.flags = Flags::kResumable | Flags::kNoKeyboard | Flags::kRunPhysics | Flags::kRunEffects;
     // the one shown faces the camera, so their head would turn round to look where it looks
-    options.flags |= FUCK::CameraSessionFlags::kHoldHeadStill;
+    options.flags |= Flags::kHoldHeadStill;
     if (!moving && turnCharacter) {
         options.flags |= FUCK::CameraSessionFlags::kFaceCamera;
     }
@@ -1155,25 +1196,15 @@ void MenuCamera::Start(std::string_view menuName)
         options.flags |= FUCK::CameraSessionFlags::kNoTurning;
     }
 
-    // opens where the camera was left last time, otherwise from the default framing. not on the move, as that view is from behind and the
-    // remembered one is from the front, nor in containers, on a horse, seated, or in a conversation, as a remembered angle wouldn't suit the
-    // spot, nor for Apparel Preview, which frames the whole body
-    if (Settings::values.rememberCamera && !moving && !mounted && !seated && !talking && !shownMerchant && !previewShowsPlayer && !crafting &&
-        menuName != RE::ContainerMenu::MENU_NAME) {
-        options.flags |= FUCK::CameraSessionFlags::kRememberCamera;
-
-        // and how they were turned, which wins over turning them to face the camera. not holding someone, who'd be seen catching up
-        if (Settings::values.rememberFacing && !holding) {
-            options.flags |= FUCK::CameraSessionFlags::kRememberFacing;
-        }
-    }
-
-
     // the obstruction hiding goes by the same part of the body. not on a dragon, whose framing already shows the rider with some of it.
-    // a merchant always, as across a counter they're seen from the chest up, and a desk's alchemy lab or enchanter. never the player shown
+    // a merchant always, as across a counter they're seen from the chest up, and whoever's given a gift, face to face in a conversation,
+    // and a desk's alchemy lab or enchanter. never the player shown
     // for Apparel Preview, so the piece is seen whole, nor at other benches
     const bool onDragon = riddenRace && riddenRace->data.flags.any(RE::RACE_DATA::Flag::kFlies);
-    const bool upperBody = shownMerchant || (bench && bench->desk) || (Settings::values.upperBody && !onDragon && !previewShowsPlayer && !crafting);
+    upperBodyForced  = shownMerchant || (gift && shownFollower) || (bench && bench->desk);
+    upperBodyAllowed = !onDragon && !previewShowsPlayer && !crafting;
+    const bool upperBody = upperBodyForced || (Settings::values.upperBody && upperBodyAllowed);
+    upperBodyFramed  = upperBody;
     if (upperBody) {
         options.flags |= FUCK::CameraSessionFlags::kFrameUpperBody;
     }
@@ -1203,18 +1234,62 @@ void MenuCamera::Start(std::string_view menuName)
 
     if (!FUCK::BeginCameraSession(options)) {
         logger::warn("[MenuCamera] FUCK's camera wouldn't start.");
+        active = true;  // let Stop undo the setup above
+        Stop();
+        return;
     }
 
     active = true;
     ApplyAnimation();
+    ItemDisplay::UpdateBook();
 
     // defer the tutorial until the initial framing updates finish
     tutorialPending = !Settings::values.tutorialSeen;
     tutorialFrames = 0;
 }
 
+void MenuCamera::RetryContainerStart()
+{
+    if (!retryContainer) {
+        return;
+    }
+    auto* player = RE::PlayerCharacter::GetSingleton();
+    const auto* controls = RE::PlayerControls::GetSingleton();
+    if (!player || (controls && controls->data.povScriptMode)) {
+        return;
+    }
+    const auto pose = player->AsActorState()->GetSitSleepState();
+    if (pose != RE::SIT_SLEEP_STATE::kNormal && pose != RE::SIT_SLEEP_STATE::kIsSitting && pose != RE::SIT_SLEEP_STATE::kIsSleeping) {
+        return;
+    }
+    retryContainer = false;
+    EventProcessor::GetSingleton()->ApplyLiveSettings();
+}
+
+void MenuCamera::RestorePerspective()
+{
+    if (!std::exchange(restoreFirstPerson, false)) {
+        return;
+    }
+    auto* player = RE::PlayerCharacter::GetSingleton();
+    auto* camera = RE::PlayerCamera::GetSingleton();
+    if (!player || !camera || !camera->currentState || player->IsOnMount()) {
+        return;
+    }
+    const auto state = camera->currentState->id;
+    if (state == RE::CameraState::kMount || state == RE::CameraState::kDragon) {
+        return;
+    }
+    if (GetWorkbench(player)) {
+        firstPersonAfterBench = true;
+    } else if (state == RE::CameraState::kThirdPerson || state == RE::CameraState::kTween) {
+        camera->ForceFirstPerson();
+    }
+}
+
 void MenuCamera::Stop()
 {
+    retryContainer = false;
     if (!active) {
         return;
     }
@@ -1223,6 +1298,7 @@ void MenuCamera::Stop()
     tutorialPending = false;
     tutorialFrames = 0;
     SettingsUI::HideControls();
+    ItemDisplay::UpdateBook();
     mouseOnList = false;
     SetFrozen(false);
 
@@ -1234,20 +1310,10 @@ void MenuCamera::Stop()
     auto* player = RE::PlayerCharacter::GetSingleton();
     auto* camera = RE::PlayerCamera::GetSingleton();
 
-    if (disabledControls) {
-        RE::ControlMap::GetSingleton()->ToggleControls(disabledControls.get(), true, false);
-        disabledControls.reset();
-    }
-
     // not between the merchant and the player on a restart, which goes straight back to third person, nor from the furniture camera,
     // which was never left
-    if (cachedFirstPerson && !restarting && !furnitureBase) {
-        // at a workbench, once the player's left it (see OnPerspectiveUpdate), as switching while they get up breaks Improved Camera
-        if (GetWorkbench(player)) {
-            firstPersonAfterBench = true;
-        } else {
-            camera->ForceFirstPerson();
-        }
+    if (!restarting) {
+        RestorePerspective();
     }
     furnitureBase = false;
     benchPlaced = false;
@@ -1301,9 +1367,12 @@ void MenuCamera::Update(float interval)
         return;
     }
 
-    // the view stays behind someone moving as the menu opens, so once they've stopped for a moment they're turned to face it, the view set
-    // level in front of them, as it's still tilted as they ran. only with skyrim souls, as a paused menu keeps their run going
-    if (turnOnStop) {
+    const bool paused = RE::UI::GetSingleton()->GameIsPaused();
+
+    // The view stays behind someone moving as the menu opens. In an unpaused menu, turn them to face it once they stop.
+    if (turnOnStop && (!Settings::values.turnOnStop || paused)) {
+        stoppedFor = 0.0f;
+    } else if (turnOnStop) {
         auto* process = RE::PlayerCharacter::GetSingleton()->GetActorRuntimeData().currentProcess;
         const float speed = process && process->middleHigh ? process->middleHigh->currentMovementSpeed : 0.0f;
         stoppedFor = speed > MOVING_SPEED ? 0.0f : stoppedFor + interval;
@@ -1312,22 +1381,11 @@ void MenuCamera::Update(float interval)
         }
     }
 
-    // a mod can give back controls locked here (a paraglider landing), so they're locked again
-    if (disabledControls) {
-        auto* controlMap = RE::ControlMap::GetSingleton();
-        for (const auto flag : CONTROLS) {
-            if (disabledControls.any(flag) && controlMap->AreControlsEnabled(flag)) {
-                controlMap->ToggleControls(flag, false, false);
-            }
-        }
-    }
-
     // FUCK-RACE's cap, so one long frame can't skip the idle ahead
     interval = std::min(interval, 0.1f);
 
     // a paused world skips the animation and scene update of the one shown, their horse, and anyone they hold, so it's done here (see
     // IsAnimatedHere for who's left out). with skyrim souls the game runs it itself. the horse first, as the rider sits on it
-    const bool paused = RE::UI::GetSingleton()->GameIsPaused();
     const auto shown = GetShown();
     if (!playerFrozen && paused) {
         for (auto* actor : shown) {
@@ -1418,7 +1476,7 @@ bool MenuCamera::FollowApparelPreview(float interval)
     if (previewing && merchantShown) {
         previewShowsPlayer = true;
         previewOffFor = 0.0f;
-        Restart();
+        Restart(shownMenu);
         ApplyItemHiding();
         return true;
     }
@@ -1427,7 +1485,7 @@ bool MenuCamera::FollowApparelPreview(float interval)
     if (previewShowsPlayer && previewOffFor >= BACK_AFTER) {
         previewShowsPlayer = false;
         ApplyItemHiding();
-        Restart();
+        Restart(shownMenu);
         return true;
     }
 
@@ -1448,9 +1506,8 @@ void MenuCamera::ApplyItemHiding()
 
 // shows someone else in the same menu: everything goes back, then is set up again, staying in third person between. the first-person cache
 // holds still, as putting the camera back would otherwise record third person in it
-void MenuCamera::Restart()
+void MenuCamera::Restart(std::string menuName)
 {
-    const std::string menuName = shownMenu;
     const bool wasCacheFrozen = cacheFrozen;
     cacheFrozen = true;
     restarting = true;
@@ -1460,8 +1517,8 @@ void MenuCamera::Restart()
     cacheFrozen = wasCacheFrozen;
 
     // if it can't start again (combat began), first person comes back as a close would
-    if (!active && cachedFirstPerson) {
-        RE::PlayerCamera::GetSingleton()->ForceFirstPerson();
+    if (!active) {
+        RestorePerspective();
     }
 }
 
@@ -1568,13 +1625,14 @@ void MenuCamera::SetFrozen(bool freeze)
     }
 }
 
-// the body framed afresh, after the frame shift changes. a hand-set bench view is slid across by the change instead, through
+// the body framed afresh, after the frame shifts change. a hand-set bench view is slid across by the changes instead, through
 // FUCK's offsets, so any move of the user's is kept
 void MenuCamera::ApplyFraming()
 {
     if (!HasCamera()) {
         return;
     }
+    ApplyUpperBody();
     if (!benchPlaced) {
         if (FUCK::IsCameraBodyFramed(this)) {
             FUCK::SetCameraBodyFraming(this, true, GetFraming(GetListEdge(), benchFraming), framingMargin);
@@ -1582,12 +1640,28 @@ void MenuCamera::ApplyFraming()
         return;
     }
 
-    const float shift = GetFrameShift();
+    const float shift  = GetFrameShift();
+    const float shiftY = Settings::values.frameShiftY;
     FUCK::CameraOffsets offsets;
-    if (benchShiftScale > 0.0f && shift != benchShift && FUCK::GetCameraOffsets(this, offsets)) {
+    if (benchShiftScale > 0.0f && (shift != benchShift || shiftY != benchShiftY) && FUCK::GetCameraOffsets(this, offsets)) {
         offsets.translate.x -= (shift - benchShift) * benchShiftScale;
+        offsets.translate.z -= (shiftY - benchShiftY) * benchShiftScale;
         FUCK::SetCameraOffsets(this, offsets);
-        benchShift = shift;
+        benchShift  = shift;
+        benchShiftY = shiftY;
+    }
+}
+
+// the Upper Body setting changed while shown, so it's framed again in place, unless it's forced or can't apply here
+void MenuCamera::ApplyUpperBody()
+{
+    if (!HasCamera()) {
+        return;
+    }
+    const bool upper = upperBodyForced || (Settings::values.upperBody && upperBodyAllowed);
+    if (upper != upperBodyFramed) {
+        FUCK::SetCameraUpperBody(this, upper);
+        upperBodyFramed = upper;
     }
 }
 
@@ -1604,8 +1678,9 @@ void MenuCamera::ResetCamera()
         return;
     }
 
-    // a hand-set bench view's back where it was placed, then slid by any change to the frame shift since
-    benchShift = benchShiftPlaced;
+    // a hand-set bench view's back where it was placed, then slid by any changes to the frame shifts since
+    benchShift  = benchShiftPlaced;
+    benchShiftY = benchShiftPlacedY;
     ApplyFraming();
 }
 

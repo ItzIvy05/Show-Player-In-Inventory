@@ -11,8 +11,6 @@ namespace Settings
         bool enabled           = true;
         bool animateCharacter  = true;
         bool turnCharacter     = false;
-        bool rememberCamera    = false;
-        bool rememberFacing    = false;
         bool hideObstructions  = true;
         bool sneakVignette     = true;
         bool upperBody         = false;
@@ -24,12 +22,15 @@ namespace Settings
         bool showMagic         = true;
         bool showContainers    = true;  // chests and bodies
         bool showFollowers     = true;  // a follower's inventory, which shows them
+        bool showGifts         = true;  // giving someone a gift, which shows them
         bool showPickpocket    = true;
         bool showBarter        = true;
         bool showMerchant      = true;  // in barter, the merchant rather than the player
         bool showCrafting      = true;
+        bool showInCombat      = true;  // in any of them while in combat
+        bool turnOnStop        = true;
 
-        // the item card and 3D item preview, in the movie's pixels (positive right and up) and as a scale, 0 and 1 leaving them as they are
+        // the item card, 3D item preview, and open 3D book, in the movie's pixels (positive right and up) and as a scale, 0 and 1 leaving them as they are
         float itemCardX        = 0.0f;
         float itemCardY        = 0.0f;
         float itemCardScale    = 1.0f;
@@ -37,12 +38,19 @@ namespace Settings
         float itemPreviewY     = 0.0f;
         float itemPreviewScale = 1.0f;
         float benchLabelX      = 0.0f;  // a crafting bench's description, across
+        float bookX            = 0.0f;
+        float bookY            = 0.0f;
+        float bookScale        = 1.0f;
 
-        // how much the player's moved horizontally, away from the item list
+        // how much the player's moved horizontally and vertically from the default framing
         float frameShift       = 0.0f;
+        float frameShiftY      = 0.0f;
 
         // the field of view framed menus open at, narrower than the game's so the player isn't stretched at the screen's edge
         float startFov         = 50.0f;
+
+        // the open 3D book is moved away from the player when reading from an item menu
+        bool autoAdjustBook    = true;
 
         // the card and 3D item are placed and sized for the screen's shape, ignoring their sliders
         bool autoAdjust        = true;
@@ -75,6 +83,9 @@ namespace Settings
     void Save();
     [[nodiscard]] bool IsWatchedMenu(std::string_view menuName);
 
+    // a menu the player could be shown in, ticked or not, so a tick takes effect while it's open
+    [[nodiscard]] bool IsShowableMenu(std::string_view menuName);
+
     // the staff enchanting mod's crafting menu, which is a class of its own
     inline constexpr std::string_view STAFF_CRAFTING_MENU = "StaffCraftingMenu";
 
@@ -86,6 +97,7 @@ namespace Settings
 
     // the follower whose inventory is open, shown in the player's place, or nullptr
     [[nodiscard]] RE::Actor* GetFollower();
+    [[nodiscard]] RE::Actor* GetGiftRecipient();
 
     // whoever's being pickpocketed, shown in the player's place, or nullptr
     [[nodiscard]] RE::Actor* GetPickpocketed();
@@ -95,4 +107,4 @@ namespace Settings
 
     // whether GoToBed is installed, which lies the player down in a bed. without it a bed goes straight to the sleep menu
     [[nodiscard]] bool CanLieDown();
-}
+}

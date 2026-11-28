@@ -113,6 +113,13 @@ namespace
             const ImVec2 size = FUCK::GetWindowSize();
             const ImVec2 pos = FUCK::GetWindowPos();
 
+            // the active theme's window background with higher opacity, so the scene behind doesn't wash out the text
+            ImVec4 bg = FUCK::GetStyleColorVec4(ImGuiCol_WindowBg);
+            bg.w = std::max(bg.w, 0.94f);
+            const ImVec2 bgMin(std::floor(pos.x), std::floor(pos.y));
+            const ImVec2 bgMax(std::floor(pos.x + size.x), std::floor(pos.y + size.y));
+            FUCK::DrawThemedRectFilled(bgMin, bgMax, bg, FUCK::GetStyleVar(ImGuiStyleVar_WindowRounding));
+
             // the padding, from where the content starts, to measure the size the window fits itself to
             const ImVec2 start = FUCK::GetCursorScreenPos();
             const ImVec2 padding(start.x - pos.x, start.y - pos.y);
@@ -262,29 +269,9 @@ namespace
         FUCK::SetTooltip("$SPII_StartFovTT"_T);
     }
 
-    // FUCK's offsets on the framing, as right, forward and up, while a menu's open
-    void PositionSliders(MenuCamera* camera)
-    {
-        constexpr float RANGE = 200.0f;  // game units
-
-        FUCK::CameraOffsets offsets;
-        if (!camera->HasCamera() || !FUCK::GetCameraOffsets(camera, offsets)) {
-            FUCK::TextDisabledWrapped("%s", "$SPII_SlidersClosed"_T);
-            return;
-        }
-
-        bool changed = false;
-        changed |= FUCK::SliderFloat("$SPII_SliderX"_T, &offsets.translate.x, -RANGE, RANGE, "%.0f");
-        changed |= FUCK::SliderFloat("$SPII_SliderY"_T, &offsets.translate.y, RANGE, -RANGE, "%.0f");
-        changed |= FUCK::SliderFloat("$SPII_SliderZ"_T, &offsets.translate.z, -RANGE, RANGE, "%.0f");
-        if (changed) {
-            FUCK::SetCameraOffsets(camera, offsets);
-        }
-    }
-
-    // live in any item menu open underneath. whole numbers: the position dragged in the movie's pixels, over a whole screen either way,
-    // and the size as a percentage, from 1
-    void ItemSliders(const char* id, float& x, float& y, float& scale, const char* help)
+    // live in any item menu (or book menu) open underneath. whole numbers: the position dragged in the movie's pixels, over a whole
+    // screen either way, and the size as a percentage, from 1
+    bool ItemSliders(const char* id, float& x, float& y, float& scale, const char* help)
     {
         constexpr float MOVIE_HEIGHT = 720.0f;  // the menus' height in the movie's pixels, its width going with the screen's shape
         constexpr float WIDE_SCREEN  = 16.0f / 9.0f;
@@ -319,6 +306,7 @@ namespace
         if (changed) {
             Settings::Save();
         }
+        return changed;
     }
 
     void BeginSection(const char* title)
@@ -339,44 +327,55 @@ namespace
     {
         auto& values = Settings::values;
 
+        // at the tab row's far end, centred on it, by its size as last drawn
         const ImVec4 ON{ 0.2f, 0.8f, 0.2f, 1.0f };   // green
         const ImVec4 OFF{ 0.8f, 0.2f, 0.2f, 1.0f };  // red
+        static ImVec2 enableSize{};
+        const ImVec2 row = FUCK::GetCursorPos();
+        FUCK::SetCursorPos(ImVec2(row.x + FUCK::GetContentRegionAvail().x - enableSize.x, row.y + (FUCK::GetFrameHeight() - enableSize.y) * 0.5f));
         FUCK::PushStyleColor(ImGuiCol_Text, values.enabled ? ON : OFF);
         const bool toggled = FUCK::Checkbox("$SPII_Enable"_T, &values.enabled, false);
         FUCK::PopStyleColor();
+        enableSize = FUCK::GetItemRectSize();
         FUCK::SetTooltip("$SPII_EnableTT"_T);
+        FUCK::SetCursorPos(row);
         if (toggled) {
             Settings::Save();
             EventProcessor::GetSingleton()->ApplyLiveSettings();
             MenuCamera::GetSingleton()->ApplyItemHiding();
+            ItemDisplay::UpdateBook();
         }
 
-        FUCK::Spacing();
-
-        if (FUCK::BeginTabBar("##Tabs")) {
+        // greyed while off, the tabs still free to look through, and kept clear of Enable
+        if (FUCK::BeginTabBarWithTrailing("##Tabs", enableSize.x)) {
             if (FUCK::BeginTabItem("$SPII_TabSettings"_T)) {
+                FUCK::BeginDisabled(!values.enabled);
                 DrawSettingsTab();
+                FUCK::EndDisabled();
                 FUCK::EndTabItem();
             }
             if (FUCK::BeginTabItem("$SPII_TabOther"_T)) {
+                FUCK::BeginDisabled(!values.enabled);
                 DrawOtherTab();
+                FUCK::EndDisabled();
                 FUCK::EndTabItem();
             }
             FUCK::EndTabBar();
         }
     }
 
-    // which menus show someone, taking effect the next time one opens, and the camera's speeds
+   // which menus show someone, taking effect in the one that's open too, and the camera's speeds
     void DrawOtherTab()
     {
         auto& values = Settings::values;
         if (BeginCheckboxes("##Menus")) {
+            bool menus = false;
             FUCK::TableNextColumn();
             BeginSection("$SPII_Menus"_T);
-            Checkbox("$SPII_ShowInventory"_T, values.showInventory, "$SPII_ShowInventoryTT"_T);
-            Checkbox("$SPII_ShowMagic"_T,     values.showMagic,     "$SPII_ShowMagicTT"_T);
-            Checkbox("$SPII_ShowCrafting"_T,  values.showCrafting,  "$SPII_ShowCraftingTT"_T);
-            Checkbox("$SPII_ShowBarter"_T,    values.showBarter,    "$SPII_ShowBarterTT"_T);
+            menus |= Checkbox("$SPII_ShowInventory"_T, values.showInventory, "$SPII_ShowInventoryTT"_T);
+            menus |= Checkbox("$SPII_ShowMagic"_T,     values.showMagic,     "$SPII_ShowMagicTT"_T);
+            menus |= Checkbox("$SPII_ShowCrafting"_T,  values.showCrafting,  "$SPII_ShowCraftingTT"_T);
+            menus |= Checkbox("$SPII_ShowBarter"_T,    values.showBarter,    "$SPII_ShowBarterTT"_T);
             FUCK::Indent();
             FUCK::BeginDisabled(!values.showBarter);
             Checkbox("$SPII_ShowMerchant"_T,  values.showMerchant,  "$SPII_ShowMerchantTT"_T);
@@ -384,20 +383,32 @@ namespace
             FUCK::Unindent();
             EndSection();
 
+            FUCK::TableNextColumn();
+            BeginSection("$SPII_Containers"_T);
+            menus |= Checkbox("$SPII_ShowContainers"_T, values.showContainers, "$SPII_ShowContainersTT"_T);
+            menus |= Checkbox("$SPII_ShowFollowers"_T,  values.showFollowers,  "$SPII_ShowFollowersTT"_T);
+            menus |= Checkbox("$SPII_ShowGifts"_T,      values.showGifts,      "$SPII_ShowGiftsTT"_T);
+            menus |= Checkbox("$SPII_ShowPickpocket"_T, values.showPickpocket, "$SPII_ShowPickpocketTT"_T);
+            EndSection();
+
+            FUCK::TableNextRow();
+            FUCK::TableNextColumn();
+            // FUCK's shared camera settings, its speeds under its own Camera Feel header
             BeginSection("$SPII_Advanced"_T);
-            if (FUCK::CollapsingHeader("$SPII_CameraFeel"_T)) {
-                FUCK::Indent();
-                FUCK::DrawCameraSettings(FUCK::CameraSettingsFlags::kSpeeds);
-                FUCK::Unindent();
-            }
+            FUCK::DrawCameraSettings(FUCK::CameraSettingsFlags::kSpeeds);
             EndSection();
 
             FUCK::TableNextColumn();
-            BeginSection("$SPII_Containers"_T);
-            Checkbox("$SPII_ShowContainers"_T, values.showContainers, "$SPII_ShowContainersTT"_T);
-            Checkbox("$SPII_ShowFollowers"_T,  values.showFollowers,  "$SPII_ShowFollowersTT"_T);
-            Checkbox("$SPII_ShowPickpocket"_T, values.showPickpocket, "$SPII_ShowPickpocketTT"_T);
+            BeginSection("$SPII_Etc"_T);
+            menus |= Checkbox("$SPII_ShowInCombat"_T, values.showInCombat, "$SPII_ShowInCombatTT"_T);
+            static const bool skyrimSouls = GetModuleHandleW(L"SkyrimSoulsRE.dll") != nullptr;
+            if (skyrimSouls) {
+                Checkbox("$SPII_TurnOnStop"_T, values.turnOnStop, "$SPII_TurnOnStopTT"_T);
+            }
             EndSection();
+            if (menus) {
+                EventProcessor::GetSingleton()->ApplyLiveSettings();
+            }
 
             FUCK::EndTable();
         }
@@ -410,33 +421,33 @@ namespace
         if (BeginCheckboxes("##Settings")) {
             FUCK::TableNextColumn();
             BeginSection("$SPII_General"_T);
-            Checkbox("$SPII_HideObstructions"_T,     values.hideObstructions, "$SPII_HideObstructionsTT"_T);
-            if (Checkbox("$SPII_Animate"_T,          values.animateCharacter, "$SPII_AnimateTT"_T)) {
+            Checkbox("$SPII_HideObstructions"_T, values.hideObstructions, "$SPII_HideObstructionsTT"_T);
+            if (Checkbox("$SPII_Animate"_T, values.animateCharacter, "$SPII_AnimateTT"_T)) {
                 camera->ApplyAnimation();
             }
-            Checkbox("$SPII_SneakVignette"_T,        values.sneakVignette,    "$SPII_SneakVignetteTT"_T);
-            // dragged, in half the screen's height, either way up to 4 of them. a mouse pixel moves it about a pixel and a half at 1440p
-            constexpr float FRAME_SHIFT_RANGE = 4.0f;
-            constexpr float FRAME_SHIFT_SPEED = 0.002f;
-            if (FUCK::DragFloat("$SPII_FrameShift"_T, &values.frameShift, FRAME_SHIFT_SPEED, -FRAME_SHIFT_RANGE, FRAME_SHIFT_RANGE, "%.3f")) {
-                values.frameShift = std::clamp(values.frameShift, -FRAME_SHIFT_RANGE, FRAME_SHIFT_RANGE);
-                Settings::Save();
-                camera->ApplyFraming();
-            }
-            FUCK::SetTooltip("$SPII_FrameShiftTT"_T);
+            Checkbox("$SPII_SneakVignette"_T, values.sneakVignette, "$SPII_SneakVignetteTT"_T);
             EndSection();
 
             BeginSection("$SPII_Adjust"_T);
             StartFovSlider(camera);
-            if (FUCK::CollapsingHeader("$SPII_Position"_T)) {
-                FUCK::Indent();
-                PositionSliders(camera);
-                FUCK::Unindent();
+            // dragged, in half the screen's height, either way up to 4 of them. a mouse pixel moves it about a pixel and a half at 1440p
+            constexpr float FRAME_SHIFT_RANGE = 4.0f;
+            constexpr float FRAME_SHIFT_SPEED = 0.002f;
+            if (FUCK::DragFloat("$SPII_HorizontalOffset"_T, &values.frameShift, FRAME_SHIFT_SPEED, -FRAME_SHIFT_RANGE, FRAME_SHIFT_RANGE, "%.3f")) {
+                values.frameShift = std::clamp(values.frameShift, -FRAME_SHIFT_RANGE, FRAME_SHIFT_RANGE);
+                Settings::Save();
+                camera->ApplyFraming();
             }
+            FUCK::SetTooltip("$SPII_HorizontalOffsetTT"_T);
+            if (FUCK::DragFloat("$SPII_VerticalOffset"_T, &values.frameShiftY, FRAME_SHIFT_SPEED, -FRAME_SHIFT_RANGE, FRAME_SHIFT_RANGE, "%.3f")) {
+                values.frameShiftY = std::clamp(values.frameShiftY, -FRAME_SHIFT_RANGE, FRAME_SHIFT_RANGE);
+                Settings::Save();
+                camera->ApplyFraming();
+            }
+            FUCK::SetTooltip("$SPII_VerticalOffsetTT"_T);
             EndSection();
 
-            BeginSection("$SPII_Controls"_T);
-            Checkbox("$SPII_CameraControls"_T, values.cameraControls, "$SPII_CameraControlsTT"_T);
+            BeginSection("$SPII_Misc"_T);
             if (FUCK::Button("$SPII_ShowControls"_T)) {
                 SettingsUI::ShowControls();
             }
@@ -445,9 +456,7 @@ namespace
                 FUCK::SameLine();
                 FUCK::DrawCameraHelpMarker(HELP_FLAGS);
             }
-            EndSection();
 
-            BeginSection("$SPII_ResetSection"_T);
             FUCK::BeginDisabled(!FUCK::IsCameraModified(camera));
             if (FUCK::Button("$SPII_ResetCamera"_T)) {
                 camera->ResetCamera();
@@ -455,7 +464,6 @@ namespace
             FUCK::EndDisabled();
             FUCK::SetTooltip("$SPII_ResetCameraTT"_T);
 
-            FUCK::SameLine();
             if (FUCK::Button("$SPII_ResetDefaults"_T)) {
                 Settings::SetDefaults();
                 Settings::Save();
@@ -464,27 +472,34 @@ namespace
                 camera->ApplyFraming();
                 camera->ResetCamera();
                 camera->ApplyItemHiding();
+                ItemDisplay::UpdateBook();
             }
             FUCK::SetTooltip("$SPII_ResetDefaultsTT"_T);
             EndSection();
 
             FUCK::TableNextColumn();
             BeginSection("$SPII_Camera"_T);
-            Checkbox("$SPII_UpperBody"_T,      values.upperBody,      "$SPII_UpperBodyTT"_T);
+            if (Checkbox("$SPII_UpperBody"_T, values.upperBody, "$SPII_UpperBodyTT"_T)) {
+                camera->ApplyUpperBody();
+            }
             Checkbox("$SPII_TurnCharacter"_T,  values.turnCharacter,  "$SPII_TurnCharacterTT"_T);
-            Checkbox("$SPII_RememberCamera"_T, values.rememberCamera, "$SPII_RememberCameraTT"_T);
-
-            FUCK::Indent();
-            FUCK::BeginDisabled(!values.rememberCamera);
-            Checkbox("$SPII_RememberFacing"_T, values.rememberFacing, "$SPII_RememberFacingTT"_T);
-            FUCK::EndDisabled();
-            FUCK::Unindent();
+            Checkbox("$SPII_CameraControls"_T, values.cameraControls, "$SPII_CameraControlsTT"_T);
             EndSection();
 
             BeginSection("$SPII_Items"_T);
             if (Checkbox("$SPII_HideItemCard"_T, values.hideItemCard, "$SPII_HideItemCardTT"_T) |
                 Checkbox("$SPII_HideItemPreview"_T, values.hideItemPreview, "$SPII_HideItemPreviewTT"_T)) {
                 camera->ApplyItemHiding();
+            }
+            if (Checkbox("$SPII_AutoAdjustBook"_T, values.autoAdjustBook, "$SPII_AutoAdjustBookTT"_T)) {
+                ItemDisplay::UpdateBook();
+            }
+            if (!values.autoAdjustBook && FUCK::CollapsingHeader("$SPII_BookModel"_T)) {
+                FUCK::Indent();
+                if (ItemSliders("BookModel", values.bookX, values.bookY, values.bookScale, "$SPII_BookModelTT"_T)) {
+                    ItemDisplay::UpdateBook();
+                }
+                FUCK::Unindent();
             }
             Checkbox("$SPII_AutoAdjust"_T, ItemDisplay::AutoAdjustSetting(), "$SPII_AutoAdjustTT"_T);
             static const bool apparelPreview = GetModuleHandleW(L"ApparelPreview.dll") != nullptr;
@@ -531,6 +546,7 @@ namespace
         EventProcessor::GetSingleton()->ApplyLiveSettings();
         camera->ApplyAnimation();
         camera->ApplyFraming();
+        ItemDisplay::UpdateBook();
 
         FUCK::CameraOffsets offsets;
         if (Settings::values.startFov != startFov && camera->HasCamera() && FUCK::IsCameraBodyFramed(camera) &&
