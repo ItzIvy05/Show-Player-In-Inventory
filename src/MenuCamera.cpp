@@ -2,6 +2,7 @@
 
 #include "EventProcessor.h"
 #include "ItemDisplay.h"
+#include "MenuPose.h"
 #include "SettingsUI.h"
 
 // windows.h macro
@@ -1133,6 +1134,11 @@ void MenuCamera::Start(std::string_view menuName)
         SettleFace(subject);
     }
 
+    // the player on foot, in a paused menu, on a graph of their own that holds still, so their speed reads as stopped below
+    if (pausing && subject == player && !mounted && !inFurniture && !crafting) {
+        MenuPose::Begin(menuName);
+    }
+
     bool moving = false;
     if (auto* process = player->GetActorRuntimeData().currentProcess) {
         process->ClearActionHeadtrackTarget(true);
@@ -1451,6 +1457,7 @@ void MenuCamera::Stop()
     }
 
     active = false;
+    MenuPose::End();
     tutorialPending = false;
     tutorialFrames = 0;
     SettingsUI::HideControls();
@@ -1578,6 +1585,8 @@ void MenuCamera::Update(float interval)
             }
         }
     }
+
+    MenuPose::Hold();
 
     // after the menu, so the camera frames this frame's pose. with skyrim souls FUCK also keeps it on top of the game's own camera
     FUCK::UpdateCamera(this, interval);

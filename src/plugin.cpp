@@ -1,6 +1,7 @@
 #include "EventProcessor.h"
 #include "ItemDisplay.h"
 #include "MenuCamera.h"
+#include "MenuPose.h"
 #include "Settings.h"
 #include "SettingsUI.h"
 #include "ViewSwitchFix.h"
@@ -18,11 +19,18 @@ namespace
             ItemDisplay::UpdateBook();  // a book read in the world before any menu opens where it would with Books
             MenuCamera::InstallHooks();
             ViewSwitchFix::Install();
+            MenuPose::Install();
             EventProcessor::GetSingleton()->Register();
             logger::info("[Show Player In Inventory] Registered menu watcher.");
             break;
 
+        case SKSE::MessagingInterface::kPreLoadGame:
+            MenuPose::Reset();
+            break;
+
         case SKSE::MessagingInterface::kNewGame:
+            MenuPose::Reset();
+            [[fallthrough]];
         case SKSE::MessagingInterface::kPostLoadGame:
             ViewSwitchFix::Reset();
             break;

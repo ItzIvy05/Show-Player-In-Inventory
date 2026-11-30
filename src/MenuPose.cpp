@@ -1,0 +1,414 @@
+#include "MenuPose.h"
+
+#include "Settings.h"
+
+namespace
+{
+    using ManagerPtr = RE::BSTSmartPointer<RE::BSAnimationGraphManager>;
+
+    // AE 1.6.1170: the reference's graph build (the Load3D path when the holder has no manager), the holder's install, and its bind to
+    // the loaded 3D
+    using BuildGraphs_t = void(RE::TESObjectREFR*);
+    using Install_t     = bool(RE::IAnimationGraphManagerHolder*, ManagerPtr&);
+    using BindTo3D_t    = bool(RE::IAnimationGraphManagerHolder*);
+    constexpr std::uint64_t BUILD_GRAPHS = 20103;
+    constexpr std::uint64_t INSTALL      = 32900;
+    constexpr std::uint64_t BIND_TO_3D   = 32894;
+
+    constexpr std::size_t PLAYER_UPDATE = 0xAD;
+
+    bool supported = false;
+
+    ManagerPtr      world;
+    ManagerPtr      standIn;  // kept between menus while its 3D and the gear in hand are the same
+    RE::NiAVObject* standIn3D = nullptr;
+    RE::NiAVObject* world3D[2]{};
+
+    bool active   = false;
+    bool stepping = false;
+
+    float        speedAtOpen = 0.0f;
+    RE::NiPoint3 locationAtOpen;
+
+    // what the hands hold. an equip in a menu reaches only the stand-in, so a change means the parked graph is stale and the world gets
+    // a fresh one
+    struct Gear
+    {
+        RE::TESForm* right = nullptr;
+        RE::TESForm* left  = nullptr;
+        bool operator==(const Gear&) const = default;
+    };
+    Gear gearAtOpen;
+    Gear standInGear;
+
+    Gear GearOf(RE::PlayerCharacter* player)
+    {
+        return { player->GetEquippedObject(false), player->GetEquippedObject(true) };
+    }
+
+    constexpr const char* HAND_VARIABLES[] = { "iRightHandEquipped", "iLeftHandEquipped", "iRightHandType", "iLeftHandType" };
+
+    bool drawnAtOpen      = false;  // the stand-in drew, so it isn't kept for a menu opened sheathed
+    bool finishedSheathe  = false;  // opened mid-sheathe, so the stand-in played it out and isn't kept
+
+    // stepped inside one paused frame, so a draw or sheathe has played out before anything's drawn. 2 s reaches the end of any vanilla
+    // clip, and 1.2 s past it lets it blend into its idle
+    constexpr float STEP         = 1.0f / 30.0f;
+    constexpr int   SEEK_STEPS   = 60;
+    constexpr int   SETTLE_STEPS = 36;
+
+    // queued under the pause, a draw or sheathe sound would play as the menu closes
+    class EquipSoundsMuted
+    {
+    public:
+        explicit EquipSoundsMuted(RE::PlayerCharacter* player)
+        {
+            Take(player->GetEquippedObject(false));
+            Take(player->GetEquippedObject(true));
+        }
+        ~EquipSoundsMuted()
+        {
+            for (auto& [weapon, sounds] : saved) {
+                weapon->equipSound   = sounds.first;
+                weapon->unequipSound = sounds.second;
+            }
+        }
+        EquipSoundsMuted(const EquipSoundsMuted&)            = delete;
+        EquipSoundsMuted& operator=(const EquipSoundsMuted&) = delete;
+
+    private:
+        void Take(RE::TESForm* form)
+        {
+            auto* weapon = form ? form->As<RE::TESObjectWEAP>() : nullptr;
+            if (!weapon || saved.contains(weapon)) {
+                return;
+            }
+            saved.emplace(weapon, std::pair{ weapon->equipSound, weapon->unequipSound });
+            weapon->equipSound   = nullptr;
+            weapon->unequipSound = nullptr;
+        }
+
+        std::unordered_map<RE::TESObjectWEAP*, std::pair<RE::BGSSoundDescriptorForm*, RE::BGSSoundDescriptorForm*>> saved;
+    };
+
+    // on whichever graph is in
+    bool StepTo(RE::PlayerCharacter* player, bool draw)
+    {
+        auto*      state  = player->AsActorState();
+        const auto target = draw ? RE::WEAPON_STATE::kDrawn : RE::WEAPON_STATE::kSheathed;
+        const EquipSoundsMuted muted(player);
+        stepping = true;
+        player->DrawWeaponMagicHands(draw);
+        int steps = 0;
+        for (; steps < SEEK_STEPS && state->GetWeaponState() != target; ++steps) {
+            player->UpdateAnimation(STEP);
+        }
+        const bool arrived = state->GetWeaponState() == target;
+        for (int i = 0; i < SETTLE_STEPS; ++i) {
+            player->UpdateAnimation(STEP);
+        }
+        stepping = false;
+        if (!arrived) {
+            logger::warn("[MenuPose] the {} didn't finish in {} steps, weapon state {}.", draw ? "draw" : "sheathe", steps,
+                         static_cast<int>(state->GetWeaponState()));
+        }
+        return arrived;
+    }
+
+    // a fresh graph stands unarmed whatever's held, so a weapon that's out is drawn on it. mid-draw or mid-sheathe the weapon is still
+    // where it started, so the whole move is played: a draw lands drawn, a sheathe draws and then sheathes
+    void MatchWeapon(RE::PlayerCharacter* player)
+    {
+        using WS = RE::WEAPON_STATE;
+        auto*      state = player->AsActorState();
+        const auto at    = state ? state->GetWeaponState() : WS::kSheathed;
+        drawnAtOpen      = at == WS::kDrawn;
+        finishedSheathe  = false;
+        if (at == WS::kWantToDraw || at == WS::kDrawing || at == WS::kWantToSheathe || at == WS::kSheathing) {
+            const bool toDrawn = at == WS::kWantToDraw || at == WS::kDrawing;
+            state->actorState2.weaponState = WS::kSheathed;
+            bool done = StepTo(player, true);
+            if (done && !toDrawn) {
+                done            = StepTo(player, false);
+                finishedSheathe = true;
+            }
+            drawnAtOpen = toDrawn && done;
+            logger::info("[MenuPose] opened mid-{}, played out on the stand-in ({}).", toDrawn ? "draw" : "sheathe",
+                         done ? "done" : "didn't finish");
+            return;
+        }
+        if (!drawnAtOpen) {
+            return;
+        }
+        state->actorState2.weaponState = WS::kSheathed;
+        if (!StepTo(player, true)) {
+            state->actorState2.weaponState = WS::kDrawn;
+        }
+    }
+
+    // drawn again on the stand-in if something put it away, so the parked graph comes back to the weapon it was caught with
+    void RestoreWeapon(RE::PlayerCharacter* player)
+    {
+        auto* state = player->AsActorState();
+        if (drawnAtOpen && state && state->GetWeaponState() != RE::WEAPON_STATE::kDrawn) {
+            const bool back = StepTo(player, true);
+            logger::info("[MenuPose] weapon put away in the menu, drawn again before the world graph went back ({}).",
+                         back ? "done" : "didn't finish");
+        }
+    }
+
+    RE::MiddleHighProcessData* MiddleHigh(RE::PlayerCharacter* player)
+    {
+        auto* process = player ? player->GetActorRuntimeData().currentProcess : nullptr;
+        return process ? process->middleHigh : nullptr;
+    }
+
+    bool WorldHeld()
+    {
+        auto* ui   = RE::UI::GetSingleton();
+        auto* main = RE::Main::GetSingleton();
+        return (ui && ui->GameIsPaused()) || (main && main->GetRuntimeData().freezeTime);
+    }
+
+    void PutBackByHand(RE::MiddleHighProcessData* middleHigh, const ManagerPtr& manager)
+    {
+        middleHigh->animationGraphManager  = manager;
+        middleHigh->animationVariableCache = manager ? &manager->variableCache : nullptr;
+    }
+
+    // the engine binds channels that copy live actor values (speed, direction, turn) into the graph each update. without them the
+    // stand-in hears nothing of the world and stands idle
+    void Quiet(RE::PlayerCharacter* player)
+    {
+        standIn->boundChannels.clear();
+        standIn->bumpedChannels.clear();
+        player->SetGraphVariableFloat("Speed", 0.0f);
+        player->SetGraphVariableFloat("Direction", 0.0f);
+        player->SetGraphVariableFloat("TurnDelta", 0.0f);
+        // foot IK reaches for ground the caught pose isn't on, so after a fall the body sits too high or low. off on the stand-in only
+        player->SetGraphVariableBool("bHumanoidFootIKDisable", true);
+    }
+
+    // a menu ends a held cast on whichever graph is in, so it's ended on the world graph first, or that comes back still casting
+    bool Casting(RE::PlayerCharacter* player)
+    {
+        for (const auto source : { RE::MagicSystem::CastingSource::kLeftHand, RE::MagicSystem::CastingSource::kRightHand,
+                                   RE::MagicSystem::CastingSource::kOther }) {
+            auto* const caster = player->GetMagicCaster(source);
+            if (caster && caster->state.get() != RE::MagicCaster::State::kNone) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    // the stand-in followed the equips, so its hand state goes into a fresh world graph, and a weapon that's out is drawn on it
+    bool Rebuild(RE::PlayerCharacter* player, RE::MiddleHighProcessData* middleHigh)
+    {
+        std::int32_t hand[4]{};
+        bool         had[4]{};
+        for (int i = 0; i < 4; ++i) {
+            had[i] = player->GetGraphVariableInt(HAND_VARIABLES[i], hand[i]);
+        }
+        middleHigh->animationGraphManager.reset();
+        middleHigh->animationVariableCache = nullptr;
+        static REL::Relocation<BuildGraphs_t> build{ REL::ID(BUILD_GRAPHS) };
+        build(player);
+        if (!middleHigh->animationGraphManager || middleHigh->animationGraphManager == standIn) {
+            logger::warn("[MenuPose] no fresh world graph came back, so the parked one goes back as caught.");
+            PutBackByHand(middleHigh, standIn);
+            return false;
+        }
+        for (int i = 0; i < 4; ++i) {
+            if (had[i]) {
+                player->SetGraphVariableInt(HAND_VARIABLES[i], hand[i]);
+            }
+        }
+        auto* state = player->AsActorState();
+        if (state && state->GetWeaponState() == RE::WEAPON_STATE::kDrawn) {
+            state->actorState2.weaponState = RE::WEAPON_STATE::kSheathed;
+            StepTo(player, true);
+        }
+        return true;
+    }
+
+    // at the top of the player's update, which only runs with the world running
+    struct PlayerUpdateHook
+    {
+        static void Update(RE::PlayerCharacter* a_this, float a_delta)
+        {
+            if (active && !stepping && !WorldHeld()) {
+                MenuPose::End();
+            }
+            _Update(a_this, a_delta);
+        }
+
+        static inline REL::Relocation<decltype(Update)> _Update;
+    };
+}
+
+namespace MenuPose
+{
+    void Install()
+    {
+        const auto version = REL::Module::get().version();
+        if (!REL::Module::IsAE() || version >= REL::Version(1, 7, 0, 0)) {
+            logger::info("[MenuPose] off on {}, as its engine calls are read from AE 1.6.", version.string());
+            return;
+        }
+        REL::Relocation<std::uintptr_t> vtbl{ RE::PlayerCharacter::VTABLE[0] };
+        PlayerUpdateHook::_Update = vtbl.write_vfunc(PLAYER_UPDATE, PlayerUpdateHook::Update);
+        supported = true;
+        logger::info("[MenuPose] ready.");
+    }
+
+    bool Supported() { return supported; }
+
+    void Begin(std::string_view menuName)
+    {
+        if (!supported || active || !Settings::values.separatePose) {
+            return;
+        }
+        auto* player     = RE::PlayerCharacter::GetSingleton();
+        auto* middleHigh = MiddleHigh(player);
+        auto* current3D  = player ? player->Get3D() : nullptr;
+        if (!middleHigh || !current3D || !middleHigh->animationGraphManager) {
+            return;
+        }
+        if (Casting(player)) {
+            player->InterruptCast(false);
+        }
+        world          = middleHigh->animationGraphManager;
+        world3D[0]     = player->Get3D1(false);
+        world3D[1]     = player->Get3D1(true);
+        locationAtOpen = player->GetPosition();
+        gearAtOpen     = GearOf(player);
+
+        auto*      holder = static_cast<RE::IAnimationGraphManagerHolder*>(player);
+        const bool kept   = standIn && standIn3D == current3D && standInGear == gearAtOpen;
+        if (kept) {
+            static REL::Relocation<Install_t> install{ REL::ID(INSTALL) };
+            install(holder, standIn);
+        } else {
+            standIn.reset();
+            // off by hand, as the engine's own null path tears the old manager down, and it has to come back as caught
+            middleHigh->animationGraphManager.reset();
+            middleHigh->animationVariableCache = nullptr;
+            static REL::Relocation<BuildGraphs_t> build{ REL::ID(BUILD_GRAPHS) };
+            build(player);
+            standIn   = middleHigh->animationGraphManager;
+            standIn3D = current3D;
+        }
+        if (!middleHigh->animationGraphManager || middleHigh->animationGraphManager == world) {
+            logger::error("[MenuPose] no stand-in graph came back in {}, so the player keeps their own.", menuName);
+            PutBackByHand(middleHigh, world);
+            world.reset();
+            standIn.reset();
+            return;
+        }
+        active      = true;
+        speedAtOpen = middleHigh->currentMovementSpeed;
+        Quiet(player);
+        MatchWeapon(player);
+        Hold();
+        logger::info("[MenuPose] in, {}, {} stand-in.", menuName, kept ? "kept" : "new");
+    }
+
+    void End()
+    {
+        if (!active) {
+            return;
+        }
+        active           = false;
+        auto* player     = RE::PlayerCharacter::GetSingleton();
+        auto* middleHigh = MiddleHigh(player);
+        if (!world || !middleHigh) {
+            world.reset();
+            return;
+        }
+        RestoreWeapon(player);
+        if (player->data.location != locationAtOpen) {
+            player->data.location = locationAtOpen;
+            player->Update3DPosition(true);
+        }
+        middleHigh->currentMovementSpeed = speedAtOpen;
+
+        const Gear now = GearOf(player);
+        standInGear    = now;
+        if (now != gearAtOpen && Rebuild(player, middleHigh)) {
+            world.reset();
+            standIn.reset();
+            standIn3D       = nullptr;
+            drawnAtOpen     = false;
+            finishedSheathe = false;
+            logger::info("[MenuPose] out, gear changed in the menu, so the world got a fresh graph.");
+            return;
+        }
+
+        auto* holder = static_cast<RE::IAnimationGraphManagerHolder*>(player);
+        static REL::Relocation<Install_t> install{ REL::ID(INSTALL) };
+        if (!install(holder, world) || middleHigh->animationGraphManager != world) {
+            logger::warn("[MenuPose] the engine didn't take the world graph back, so it went back by hand.");
+            PutBackByHand(middleHigh, world);
+        }
+        // the parked graph is bound to the skeleton it was built on, so a 3D rebuilt in the menu gets it bound again as a load does
+        if (player->Get3D1(false) != world3D[0] || player->Get3D1(true) != world3D[1]) {
+            static REL::Relocation<BindTo3D_t> bind{ REL::ID(BIND_TO_3D) };
+            const bool bound = bind(holder);
+            logger::warn("[MenuPose] the player's 3D was rebuilt in the menu, world graph bound again ({}).", bound);
+        }
+        world.reset();
+        if (drawnAtOpen || finishedSheathe) {
+            standIn.reset();
+            standIn3D       = nullptr;
+            drawnAtOpen     = false;
+            finishedSheathe = false;
+        }
+        logger::info("[MenuPose] out.");
+    }
+
+    // held still and at a speed of 0, so the camera's turn reads them as stopped. no graph reads it: the world's is parked and the
+    // stand-in has no channels
+    void Hold()
+    {
+        if (!active) {
+            return;
+        }
+        auto* player = RE::PlayerCharacter::GetSingleton();
+        if (auto* middleHigh = MiddleHigh(player)) {
+            middleHigh->currentMovementSpeed = 0.0f;
+        }
+        auto* root = player ? player->Get3D(false) : nullptr;
+        if (!root) {
+            return;
+        }
+        const auto& at = root->local.translate;
+        if (player->data.location != locationAtOpen || std::abs(at.x - locationAtOpen.x) > 0.01f ||
+            std::abs(at.y - locationAtOpen.y) > 0.01f || std::abs(at.z - locationAtOpen.z) > 0.01f) {
+            player->data.location = locationAtOpen;
+            player->Update3DPosition(true);
+        }
+    }
+
+    void Reset()
+    {
+        if (!supported) {
+            return;
+        }
+        // the world graph back first, so the load tears down what it built. the stand-in goes, as its skeleton is about to
+        if (active) {
+            active = false;
+            if (auto* middleHigh = MiddleHigh(RE::PlayerCharacter::GetSingleton()); middleHigh && world) {
+                auto* holder = static_cast<RE::IAnimationGraphManagerHolder*>(RE::PlayerCharacter::GetSingleton());
+                static REL::Relocation<Install_t> install{ REL::ID(INSTALL) };
+                if (!install(holder, world) || middleHigh->animationGraphManager != world) {
+                    PutBackByHand(middleHigh, world);
+                }
+            }
+            world.reset();
+        }
+        standIn.reset();
+        standIn3D   = nullptr;
+        drawnAtOpen = false;
+    }
+}

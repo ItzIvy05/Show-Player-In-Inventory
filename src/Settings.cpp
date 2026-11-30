@@ -10,6 +10,7 @@ namespace
     const FUCK::INI::Fields<Settings::Values> FIELDS{ SECTION, {
         { "bEnable",           &Settings::Values::enabled },
         { "bAnimateCharacter", &Settings::Values::animateCharacter },
+        { "bSeparatePose",     &Settings::Values::separatePose },
         { "bTurnCharacter",    &Settings::Values::turnCharacter },
         { "bHideObstructions", &Settings::Values::hideObstructions },
         { "bSneakVignette",    &Settings::Values::sneakVignette },
