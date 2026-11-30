@@ -7,6 +7,9 @@ public:
     void Register();
     void ApplyLiveSettings();
 
+    // a menu the player could be shown in is open, shown or not
+    [[nodiscard]] bool IsMenuOpen() const { return menuOpen; }
+
 private:
     void OnMenu(std::string_view menuName, bool opening);
     void QueueStop();

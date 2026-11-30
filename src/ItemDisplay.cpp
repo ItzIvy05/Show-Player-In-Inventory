@@ -1,4 +1,5 @@
 #include "ItemDisplay.h"
+#include "EventProcessor.h"
 #include "MenuCamera.h"
 #include "Settings.h"
 
@@ -246,7 +247,14 @@ namespace
     void GetBookTargets(float& outPctX, float& outPctY, float& outScale, float basePctX, float basePctY)
     {
         const auto& values = Settings::values;
-        if (!values.enabled || !MenuCamera::GetSingleton()->IsActive()) {
+        // a book read with nobody shown (in the world, with Books off) has no character on screen to clear, so Auto-Adjust leaves it where
+        // the game puts it. The sliders are the user's own placement, so they apply to it as they do in an item menu.
+        // out of every menu, the game's setting is kept where a book read in the world with Books on goes, as the game reads it as the
+        // book opens, before the camera starts. so it opens where it does from an item menu, and is only moved after if nobody's shown
+        auto*      ui     = RE::UI::GetSingleton();
+        const bool inWorld = ui && !ui->IsMenuOpen(RE::BookMenu::MENU_NAME) && !EventProcessor::GetSingleton()->IsMenuOpen();
+        const bool framed = MenuCamera::GetSingleton()->IsActive() || (inWorld && values.showBooks);
+        if (!values.enabled || (!framed && values.autoAdjustBook)) {
             outPctX  = basePctX;
             outPctY  = basePctY;
             outScale = 1.0f;

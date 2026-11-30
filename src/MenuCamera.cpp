@@ -143,6 +143,12 @@ namespace
     constexpr float WIDE_ASPECT            = 43.0f / 18.0f;
     constexpr float SUPER_WIDE_ASPECT      = 32.0f / 9.0f;
 
+    // the Tilt Offset, in radians
+    float GetTilt()
+    {
+        return Settings::values.tilt * RE::NI_PI / 180.0f;
+    }
+
     // how far right or left the player is moved from the default framing
     float GetFrameShift()
     {
@@ -153,6 +159,18 @@ namespace
         auto*        ui      = RE::UI::GetSingleton();
         const bool   bench   = ui->IsMenuOpen(RE::CraftingMenu::MENU_NAME) || ui->IsMenuOpen(Settings::STAFF_CRAFTING_MENU.data());
         return Settings::values.frameShift + (WIDE_FRAME_SHIFT + (bench ? 0.0f : WIDE_FRAME_SHIFT_ITEMS)) * wide + WIDE_FRAME_SHIFT_SUPER * ultra;
+    }
+
+    // how much bigger the FOV setting shows the body than at its default. half of what a camera standing still would give: the framing
+    // moves the camera back as the FOV narrows, and in as it widens, so the lens changes less than a plain zoom would, while the
+    // slider still zooms the way it reads
+    float FovZoom()
+    {
+        constexpr float SHARE   = 0.5f;
+        constexpr float RADIANS = RE::NI_PI / 180.0f;
+        const float fov  = std::clamp(Settings::values.startFov, 1.0f, 170.0f);
+        const float base = Settings::Values{}.startFov;
+        return std::pow(std::tan(base * 0.5f * RADIANS) / std::tan(fov * 0.5f * RADIANS), SHARE);
     }
 
     // the body framed between the item list's edge and the screen's right edge (FRAMING_ACROSS, or BENCH_ACROSS at a bench), where it
@@ -170,7 +188,7 @@ namespace
         const float across = bench ? BENCH_ACROSS : FRAMING_ACROSS;
         const float list = listEdge * 2.0f * aspect;
         const float x = list - NORMAL_ASPECT + across * (2.0f * NORMAL_ASPECT - list) + GetFrameShift();
-        return { x / aspect, MIDDLE_Y + Settings::values.frameShiftY, HALF_HEIGHT };
+        return { x / aspect, MIDDLE_Y + Settings::values.frameShiftY, HALF_HEIGHT * FovZoom() };
     }
 
     bool IsCursorOverList()
@@ -336,7 +354,6 @@ namespace
     }
 
     constexpr float FRONT_REACH  = 170.0f;                      // how far in front must be clear, about where a chest-up framing stands
-    constexpr float FRONT_CORNER = RE::NI_PI / 4.0f;            // a front corner, from straight ahead
     constexpr float FRONT_PITCH  = 6.0f * RE::NI_PI / 180.0f;   // looking down at the chest, as FUCK's own front view does
     constexpr float FRONT_BACK   = 300.0f;                      // where the camera starts, before the framing sets the distance
 
@@ -352,13 +369,16 @@ namespace
         return (head->world.translate + pelvis->world.translate) * 0.5f;
     }
 
-    // which way out from the chest is clear of walls and the like: straight ahead, else a front corner, the given side first, or nullopt if
-    // neither is
-    std::optional<float> ClearFront(RE::Actor* actor, const RE::NiPoint3& chest, float facing, float side, std::initializer_list<const RE::TESObjectREFR*> ignore)
+    // which way out from the chest is clear of walls and the like this far: straight ahead, else further round in steps up to a little past
+    // the side, the given side first at each, or nullopt if none is
+    std::optional<float> ClearFront(RE::Actor* actor, const RE::NiPoint3& chest, float facing, float side, float distance,
+        std::initializer_list<const RE::TESObjectREFR*> ignore)
     {
-        for (const float offset : { 0.0f, FRONT_CORNER * side, -FRONT_CORNER * side }) {
+        constexpr float STEP = 25.0f * RE::NI_PI / 180.0f;
+        for (const float offset : { 0.0f, STEP * side, -STEP * side, 2.0f * STEP * side, -2.0f * STEP * side, 3.0f * STEP * side,
+                 -3.0f * STEP * side, 4.0f * STEP * side, -4.0f * STEP * side }) {
             const float out = facing + offset;
-            const RE::NiPoint3 reach = chest + RE::NiPoint3{ std::sin(out), std::cos(out), 0.0f } * FRONT_REACH;
+            const RE::NiPoint3 reach = chest + RE::NiPoint3{ std::sin(out), std::cos(out), 0.0f } * distance;
             if (FUCK::IsLineClear(actor, chest, reach, ignore)) {
                 return out;
             }
@@ -383,7 +403,7 @@ namespace
 
         const RE::NiPoint3 from = player->GetPosition();
         const float facing = merchant->GetAngleZ();
-        if (const auto out = ClearFront(merchant, *chest, facing, SideOf(*chest, facing, from), { merchant, player })) {
+        if (const auto out = ClearFront(merchant, *chest, facing, SideOf(*chest, facing, from), FRONT_REACH, { merchant, player })) {
             AimCamera(camera, *chest, *out + RE::NI_PI, FRONT_PITCH, FRONT_BACK);
             return;
         }
@@ -414,6 +434,69 @@ namespace
             if (offset == 0.0f || FUCK::IsLineClear(mark, *chest, reach, { mark, player })) {
                 AimCamera(camera, *chest, out + RE::NI_PI, PITCH, FRONT_BACK);
                 return;
+            }
+        }
+    }
+
+    // about how far back the framing puts the camera from the chest: the body's height, or the chest up, filling the framing at the FOV,
+    // and a little more, so the camera's kept off a wall rather than only short of it
+    float FramingReach(bool upperBody)
+    {
+        constexpr float WHOLE_BODY = 160.0f;  // head to toe, with FUCK's room round it
+        constexpr float UPPER_BODY = 80.0f;
+        constexpr float CLEARANCE  = 40.0f;
+        constexpr float RADIANS    = RE::NI_PI / 180.0f;
+
+        const ImVec2 display = FUCK::GetDisplaySize();
+        const float  aspect  = display.y > 0.0f ? display.x / display.y : NORMAL_ASPECT;
+        const float  tanHalf = std::tan(std::clamp(Settings::values.startFov, 1.0f, 170.0f) * 0.5f * RADIANS) / aspect;
+        const float  height  = upperBody ? UPPER_BODY : WHOLE_BODY;
+        return std::clamp(height / (2.0f * tanHalf * FovZoom()), 100.0f, 600.0f) + CLEARANCE;
+    }
+
+    // the view carried on from the game's camera, turned round the one shown when a wall stands between them and where the framing will
+    // put the camera, as hiding it to see through would show the room beyond. the nearest clear way round, the camera's side first,
+    // else left as it is.
+    // a steep look is eased off first: from first person the third-person camera starts on the eyes' pitch, often down at a chest, which
+    // would put the framed camera high up behind them and carry it up into the wall or ceiling as they stand
+    void AimClearOfWalls(RE::Actor* subject, RE::PlayerCamera* camera, float reach, std::initializer_list<const RE::TESObjectREFR*> ignore)
+    {
+        constexpr float STEP      = 25.0f * RE::NI_PI / 180.0f;
+        constexpr int   STEPS     = 4;  // up to 100 degrees round either way
+        constexpr float MOST_DOWN = 30.0f * RE::NI_PI / 180.0f;
+        constexpr float MOST_UP   = 15.0f * RE::NI_PI / 180.0f;
+
+        auto*      root  = camera->cameraRoot.get();
+        const auto chest = ChestOf(subject);
+        if (!root || !chest) {
+            return;
+        }
+
+        // where the camera looks from, and how steeply
+        const auto&        rotate  = root->local.rotate;
+        const RE::NiPoint3 forward{ rotate.entry[0][1], rotate.entry[1][1], rotate.entry[2][1] };
+        const float        looked  = -std::asin(std::clamp(forward.z, -1.0f, 1.0f));
+        const float        pitch   = std::clamp(looked, -MOST_UP, MOST_DOWN);
+        const float        out     = std::atan2(-forward.x, -forward.y);  // from the chest back towards the camera
+        const auto         clear   = [&](float a_out) {
+            const RE::NiPoint3 back{ std::sin(a_out) * std::cos(pitch), std::cos(a_out) * std::cos(pitch), std::sin(pitch) };
+            return FUCK::IsLineClear(subject, *chest, *chest + back * reach, ignore);
+        };
+        if (clear(out)) {
+            if (pitch != looked) {
+                AimCamera(camera, *chest, out + RE::NI_PI, pitch, reach);
+            }
+            return;
+        }
+
+        const float side = SideOf(*chest, subject->GetAngleZ(), root->world.translate);
+        for (int step = 1; step <= STEPS; ++step) {
+            for (const float way : { side, -side }) {
+                const float turned = out + way * STEP * static_cast<float>(step);
+                if (clear(turned)) {
+                    AimCamera(camera, *chest, turned + RE::NI_PI, pitch, reach);
+                    return;
+                }
             }
         }
     }
@@ -712,6 +795,19 @@ namespace
         return merchant && merchant->Get3D(false) ? merchant : nullptr;
     }
 
+    // whether Immersive Interactions, in its Force 3rd Person camera mode, will put the player back in first person once its looting
+    // animation's done, which it does a frame or two after the menu closes. none without the mod
+    bool InteractionsReturnsToFirstPerson()
+    {
+        static const auto global = [](RE::FormID id) {
+            auto* data = RE::TESDataHandler::GetSingleton();
+            return data ? data->LookupForm<RE::TESGlobal>(id, "ImmersiveInteractions.esp") : nullptr;
+        };
+        static auto* forceThird = global(0x03D405);  // AR_ThirdPerson
+        static auto* returnTo1st = global(0x0DF44A);  // AR_ReturnTo1st
+        return forceThird && returnTo1st && forceThird->value == 1.0f && returnTo1st->value == 1.0f;
+    }
+
     // the game's own field of view, from its ini
     float GetDefaultWorldFOV(float fallback)
     {
@@ -809,11 +905,15 @@ namespace
         static inline REL::Relocation<decltype(CanNotify)> _CanNotify;
     };
 
-    // adjusts the open 3D book model live when settings change while BookMenu is open
+    // adjusts the open 3D book model live when settings change while BookMenu is open, and runs the camera for a book read in the world.
+    // one read from an item menu is that menu's, which runs it
     struct BookMenuHook {
         static void AdvanceMovie(RE::BookMenu* a_this, float a_interval, std::uint32_t a_currentTime) {
             _AdvanceMovie(a_this, a_interval, a_currentTime);
             ItemDisplay::UpdateBookModel(a_this);
+            if (auto* camera = MenuCamera::GetSingleton(); camera->IsShowing(RE::BookMenu::MENU_NAME)) {
+                camera->Update(a_interval);
+            }
         }
 
         static void Install() {
@@ -859,6 +959,11 @@ bool MenuCamera::IsActive() const
     return active;
 }
 
+bool MenuCamera::IsShowing(std::string_view menuName) const
+{
+    return active && shownMenu == menuName;
+}
+
 // false while another plugin's camera has ours paused
 bool MenuCamera::HasCamera()
 {
@@ -878,8 +983,24 @@ RE::Actor* MenuCamera::GetSubject() const
 // once the player's left the bench
 void MenuCamera::OnPerspectiveUpdate(bool firstPerson)
 {
+    // something switched to first person while they're shown, as Immersive Interactions does as its looting animation ends, still in
+    // the menu with Skyrim Souls unless its Unpaused Menus Support is on. back to third person, and to first person as the menu closes
+    if (active && firstPerson && !furnitureBase && !std::exchange(leavingFirstPerson, true)) {
+        restoreFirstPerson = true;
+        SKSE::GetTaskInterface()->AddTask([this] {
+            leavingFirstPerson = false;
+            auto* camera = RE::PlayerCamera::GetSingleton();
+            if (active && camera && camera->currentState && camera->currentState->id == RE::CameraState::kFirstPerson) {
+                camera->SetState(camera->cameraStates[RE::CameraState::kThirdPerson].get());
+                camera->Update();
+            }
+        });
+    }
     if (active) {
         return;
+    }
+    if (firstPerson) {
+        firstPersonAt = std::chrono::steady_clock::now();
     }
 
     auto* player = RE::PlayerCharacter::GetSingleton();
@@ -931,7 +1052,11 @@ void MenuCamera::Start(std::string_view menuName)
     const bool lying = inFurniture && FUCK::IsLyingDown(player);
     const bool sitting = inFurniture && !lying;
     const bool settled = sitSleep == RE::SIT_SLEEP_STATE::kNormal || sitSleep == RE::SIT_SLEEP_STATE::kIsSitting || sitSleep == RE::SIT_SLEEP_STATE::kIsSleeping;
-    const bool allowed = settled && (!lying || Settings::CanLieDown());
+    // a looting animation (Immersive Interactions' kneel at a chest) can report a sit state it's part way into though there's no seat, which
+    // there's no camera of its own to wait out in third person, so the framing follows it from the start
+    const bool idlePose = menuName == RE::ContainerMenu::MENU_NAME && camera->currentState->id == RE::CameraState::kThirdPerson &&
+                          !player->GetOccupiedFurniture().get();
+    const bool allowed = (settled || idlePose) && (!lying || Settings::CanLieDown());
     // the furniture and free cameras aren't the player's own, so switching either to third person would break it. a crafting menu keeps the
     // furniture camera, with FUCK over it (furnitureBase)
     const bool crafting = Settings::IsCraftingMenu(menuName);
@@ -942,7 +1067,13 @@ void MenuCamera::Start(std::string_view menuName)
     const bool scripted = controls && controls->data.povScriptMode;
     // and in combat only if asked
     const bool fighting = !Settings::values.showInCombat && player->IsInCombat();
-    if (!allowed || ownCamera || scripted || fighting) {
+    // a looting animation's script can hold the view as the container opens. in third person already there's no switch of its left to
+    // wait for, so the camera's taken over at once, easing in from the game's view rather than holding it till the script lets go
+    const bool container   = menuName == RE::ContainerMenu::MENU_NAME;
+    const bool thirdPerson = camera->currentState->id == RE::CameraState::kThirdPerson;
+    const bool waitScript  = scripted && !(container && thirdPerson);
+    const bool easeIn      = std::exchange(retried, false) || (scripted && !waitScript);
+    if (!allowed || ownCamera || waitScript || fighting) {
         // Looting animations may briefly own the view or be partway into their pose when the container opens.
         retryContainer = menuName == RE::ContainerMenu::MENU_NAME && !fighting && !lying && (!settled || scripted);
         return;
@@ -961,7 +1092,6 @@ void MenuCamera::Start(std::string_view menuName)
 
     // in a follower's inventory the follower is shown instead, through the player's camera, as is whoever's given a gift, in barter the
     // merchant, and pickpocketing, whoever's being robbed
-    const bool container = menuName == RE::ContainerMenu::MENU_NAME;
     const bool gift      = menuName == RE::GiftMenu::MENU_NAME;
     auto* shownFollower = container ? Settings::GetFollower() : gift ? Settings::GetGiftRecipient() : nullptr;
     shadeAllowed = menuName != RE::BarterMenu::MENU_NAME && !shownFollower;
@@ -1023,7 +1153,12 @@ void MenuCamera::Start(std::string_view menuName)
         }
         restoreFirstPerson = false;
     } else if (!restarting) {
-        restoreFirstPerson = state == RE::CameraState::kFirstPerson || cachedFirstPerson;
+        // and when Immersive Interactions took them out of first person for its looting animation just now, as it'd put them back a
+        // frame or two after the close, after the third-person view had shown. going back with the close, its own switch does nothing
+        constexpr auto JUST_NOW = std::chrono::seconds(3);
+        const bool forLooting = menuName == RE::ContainerMenu::MENU_NAME && std::chrono::steady_clock::now() - firstPersonAt < JUST_NOW &&
+                                InteractionsReturnsToFirstPerson();
+        restoreFirstPerson = state == RE::CameraState::kFirstPerson || cachedFirstPerson || forLooting;
     }
     if (!ridingCamera && !furnitureBase && state < RE::CameraState::kThirdPerson) {
         camera->SetState(camera->cameraStates[RE::CameraState::kThirdPerson].get());
@@ -1118,11 +1253,12 @@ void MenuCamera::Start(std::string_view menuName)
     // as the merchant's is. straight ahead stays FUCK's own front view. not lying down or on a dragon, whose views FUCK places itself
     const bool flying = riddenRace && riddenRace->data.flags.any(RE::RACE_DATA::Flag::kFlies);
     bool frontCorner = false;
+    const float framingReach = FramingReach((gift && shownFollower) || (Settings::values.upperBody && !previewShowsPlayer));
     if (const auto chest = cameraToFront && !lying && !flying && !furnitureBase ? ChestOf(subject) : std::nullopt) {
         auto* cameraRoot = camera->cameraRoot.get();
         const RE::NiPoint3 eye = cameraRoot ? cameraRoot->world.translate : player->GetPosition();
         const float facing = subject->GetAngleZ();
-        const auto out = ClearFront(subject, *chest, facing, SideOf(*chest, facing, eye), { subject, player, horse.get() });
+        const auto out = ClearFront(subject, *chest, facing, SideOf(*chest, facing, eye), framingReach, { subject, player, horse.get() });
         if (out && *out != facing) {
             AimCamera(camera, *chest, *out + RE::NI_PI, FRONT_PITCH, FRONT_BACK);
             frontCorner = true;
@@ -1154,6 +1290,13 @@ void MenuCamera::Start(std::string_view menuName)
         MoveCameraBehindMount(horse.get(), subject, camera);
     }
 
+    // a view carried on from the game's camera is turned clear of any wall behind where the framing will put it. the others are placed
+    // above, or by FUCK, and a moving view stays behind
+    const bool carriedOn = !shownMerchant && !shownVictim && !bench && !furnitureBase && !moving && !riding && !lying && !cameraToFront && !freshBase;
+    if (carriedOn) {
+        AimClearOfWalls(subject, camera, framingReach, { subject, player, horse.get() });
+    }
+
     // the game's field of view while they're shown, as a conversation camera can leave a narrow lens that frames them from far off.
     // Stop puts it back
     if (talking) {
@@ -1177,8 +1320,8 @@ void MenuCamera::Start(std::string_view menuName)
     if (!moving && turnCharacter) {
         options.flags |= FUCK::CameraSessionFlags::kFaceCamera;
     }
-    // opens on a conversation camera's view, so the handover doesn't jump
-    if (talking) {
+    // opens on a conversation camera's view, so the handover doesn't jump, and on the game's while a looting animation's script held it
+    if (talking || easeIn) {
         options.flags |= FUCK::CameraSessionFlags::kStartFromView;
     }
     // whatever Turn Character says, as the view behind is only for while they're moving
@@ -1229,8 +1372,10 @@ void MenuCamera::Start(std::string_view menuName)
     // framed from the start unless a bench's own view is placed, so it's what a reset goes back to
     options.startFramed = !bench || !bench->shot;
     options.framingRect = GetFraming(GetListEdge(), benchFraming);
-    if (options.startFramed)
-        options.startFov = Settings::values.startFov;
+    if (options.startFramed) {
+        options.startFov  = Settings::values.startFov;
+        options.startTilt = GetTilt();
+    }
 
     if (!FUCK::BeginCameraSession(options)) {
         logger::warn("[MenuCamera] FUCK's camera wouldn't start.");
@@ -1263,6 +1408,7 @@ void MenuCamera::RetryContainerStart()
         return;
     }
     retryContainer = false;
+    retried = true;  // eases in from the game's view, which it's shown since the container opened
     EventProcessor::GetSingleton()->ApplyLiveSettings();
 }
 
@@ -1649,6 +1795,18 @@ void MenuCamera::ApplyFraming()
         FUCK::SetCameraOffsets(this, offsets);
         benchShift  = shift;
         benchShiftY = shiftY;
+    }
+}
+
+// the Starting FOV or Tilt Offset changed while shown, so a framed view moves to them, and a reset or newly framed item goes back to
+// them. a bench view placed by hand opened at the game's FOV, level, which stays
+void MenuCamera::ApplyStartView()
+{
+    if (HasCamera() && !benchPlaced) {
+        FUCK::CameraStartView view;
+        view.fov  = Settings::values.startFov;
+        view.tilt = GetTilt();
+        FUCK::SetCameraStartView(this, view);
     }
 }
 

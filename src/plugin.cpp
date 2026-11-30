@@ -1,4 +1,5 @@
 #include "EventProcessor.h"
+#include "ItemDisplay.h"
 #include "MenuCamera.h"
 #include "Settings.h"
 #include "SettingsUI.h"
@@ -14,6 +15,7 @@ namespace
             SettingsUI::Register();
             Settings::Load();
             MenuCamera::GetSingleton()->ApplyItemHiding();
+            ItemDisplay::UpdateBook();  // a book read in the world before any menu opens where it would with Books
             MenuCamera::InstallHooks();
             ViewSwitchFix::Install();
             EventProcessor::GetSingleton()->Register();

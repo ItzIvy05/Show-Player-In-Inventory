@@ -18,12 +18,14 @@ public:
     void        ResetCamera();
     void        ApplyFraming();
     void        ApplyUpperBody();
+    void        ApplyStartView();
     void        ApplyAnimation();
     void        ApplyItemHiding();
     void        OnPerspectiveUpdate(bool firstPerson);
     void        SetCacheFrozen(bool frozen);
     
     [[nodiscard]] bool IsActive() const;
+    [[nodiscard]] bool IsShowing(std::string_view menuName) const;
     [[nodiscard]] bool HasCamera();
 
     // the one shown: the player, or the follower whose inventory is open
@@ -110,7 +112,10 @@ private:
     bool active             = false;
     bool cachedFirstPerson  = false;
     bool restoreFirstPerson = false;  // this session owes the player a return to first person
+    bool leavingFirstPerson = false;
+    std::chrono::steady_clock::time_point firstPersonAt;  // last seen in first person, outside a menu  // a switch back to third person is queued, after something went to first person while shown
     bool retryContainer     = false;
+    bool retried            = false;  // a container's start retried, which eases in from the game's view
     bool cacheFrozen        = false;
     bool playerFrozen       = false;
 

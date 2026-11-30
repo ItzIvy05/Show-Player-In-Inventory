@@ -24,6 +24,7 @@ namespace Settings
         bool showFollowers     = true;  // a follower's inventory, which shows them
         bool showGifts         = true;  // giving someone a gift, which shows them
         bool showPickpocket    = true;
+        bool showBooks         = true;  // a book, note or letter read in the world. one read from an item menu shows over that menu
         bool showBarter        = true;
         bool showMerchant      = true;  // in barter, the merchant rather than the player
         bool showCrafting      = true;
@@ -48,6 +49,9 @@ namespace Settings
 
         // the field of view framed menus open at, narrower than the game's so the player isn't stretched at the screen's edge
         float startFov         = 50.0f;
+
+        // degrees the framed view looks down on the player from, up with less than 0
+        float tilt             = 0.0f;
 
         // the open 3D book is moved away from the player when reading from an item menu
         bool autoAdjustBook    = true;
@@ -83,7 +87,7 @@ namespace Settings
     void Save();
     [[nodiscard]] bool IsWatchedMenu(std::string_view menuName);
 
-    // a menu the player could be shown in, ticked or not, so a tick takes effect while it's open
+    // a menu the player could be shown in, ticked or not, so a tick takes effect while it's open. a book over an item menu is that menu's
     [[nodiscard]] bool IsShowableMenu(std::string_view menuName);
 
     // the staff enchanting mod's crafting menu, which is a class of its own

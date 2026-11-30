@@ -22,6 +22,7 @@ namespace
         { "bShowFollowers",    &Settings::Values::showFollowers },
         { "bShowGifts",        &Settings::Values::showGifts },
         { "bShowPickpocket",   &Settings::Values::showPickpocket },
+        { "bShowBooks",        &Settings::Values::showBooks },
         { "bShowBarter",       &Settings::Values::showBarter },
         { "bShowMerchant",     &Settings::Values::showMerchant },
         { "bShowCrafting",     &Settings::Values::showCrafting },
@@ -46,6 +47,7 @@ namespace
         { "fFrameShift",       &Settings::Values::frameShift },
         { "fFrameShiftY",      &Settings::Values::frameShiftY },
         { "fStartFov",         &Settings::Values::startFov },
+        { "fTilt",             &Settings::Values::tilt },
         { "fSpotAspect",       &Settings::Values::spotAspect },
         { "fCardSpotX",        &Settings::Values::cardSpotX },
         { "fCardSpotTop",      &Settings::Values::cardSpotTop },
@@ -112,6 +114,9 @@ namespace Settings
         if (IsCraftingMenu(menuName)) {
             return values.showCrafting;
         }
+        if (menuName == RE::BookMenu::MENU_NAME) {
+            return values.showBooks;
+        }
         // whoever the gift's for, as with a follower's inventory
         if (menuName == RE::GiftMenu::MENU_NAME) {
             return values.showGifts && GetGiftRecipient();
@@ -141,7 +146,8 @@ namespace Settings
     bool IsShowableMenu(std::string_view menuName)
     {
         return menuName == RE::InventoryMenu::MENU_NAME || menuName == RE::MagicMenu::MENU_NAME || menuName == RE::BarterMenu::MENU_NAME ||
-               menuName == RE::ContainerMenu::MENU_NAME || menuName == RE::GiftMenu::MENU_NAME || IsCraftingMenu(menuName);
+               menuName == RE::ContainerMenu::MENU_NAME || menuName == RE::GiftMenu::MENU_NAME || menuName == RE::BookMenu::MENU_NAME ||
+               IsCraftingMenu(menuName);
     }
 
     bool IsCraftingMenu(std::string_view menuName)
