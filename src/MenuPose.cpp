@@ -30,6 +30,55 @@ namespace
     float        speedAtOpen = 0.0f;
     RE::NiPoint3 locationAtOpen;
 
+    // Feet of Skyrim's own foot IK ignores the graph's switch, so its master switch (FoS::Options' first member, from its PDB) is
+    // turned off for the menu, on the one build it was read from
+    constexpr std::uint32_t  FOS_STAMP       = 0x6A5971C6;
+    constexpr std::uint32_t  FOS_SIZE        = 0x111000;
+    constexpr std::uintptr_t FOS_ENABLED_RVA = 0xFBE40;
+
+    std::uint8_t* fosEnabled = nullptr;
+    std::uint8_t  fosSaved   = 1;
+    bool          fosHeld    = false;
+
+    void FindFeetOfSkyrim()
+    {
+        const HMODULE module = ::GetModuleHandleW(L"FeetOfSkyrim.dll");
+        if (!module) {
+            return;
+        }
+        const auto  base = reinterpret_cast<std::uintptr_t>(module);
+        const auto* dos  = reinterpret_cast<const IMAGE_DOS_HEADER*>(base);
+        const auto* nt   = reinterpret_cast<const IMAGE_NT_HEADERS64*>(base + dos->e_lfanew);
+        if (nt->FileHeader.TimeDateStamp != FOS_STAMP || nt->OptionalHeader.SizeOfImage != FOS_SIZE) {
+            logger::info("[MenuPose] Feet of Skyrim build {:#010x} isn't the one read, so its foot IK stays on in menus.",
+                nt->FileHeader.TimeDateStamp);
+            return;
+        }
+        auto* flag = reinterpret_cast<std::uint8_t*>(base + FOS_ENABLED_RVA);
+        if (*flag > 1) {
+            logger::warn("[MenuPose] Feet of Skyrim's switch reads {:#x}, not a bool, so it's left alone.", *flag);
+            return;
+        }
+        fosEnabled = flag;
+    }
+
+    void HoldFeetOfSkyrim()
+    {
+        if (fosEnabled && !fosHeld) {
+            fosSaved    = *fosEnabled;
+            *fosEnabled = 0;
+            fosHeld     = true;
+        }
+    }
+
+    void ReleaseFeetOfSkyrim()
+    {
+        if (fosHeld) {
+            *fosEnabled = fosSaved;
+            fosHeld     = false;
+        }
+    }
+
     // what the hands hold. an equip in a menu reaches only the stand-in, so a change means the parked graph is stale and the world gets
     // a fresh one
     struct Gear
@@ -187,6 +236,7 @@ namespace
         player->SetGraphVariableFloat("TurnDelta", 0.0f);
         // foot IK reaches for ground the caught pose isn't on, so after a fall the body sits too high or low. off on the stand-in only
         player->SetGraphVariableBool("bHumanoidFootIKDisable", true);
+        HoldFeetOfSkyrim();
     }
 
     // a menu ends a held cast on whichever graph is in, so it's ended on the world graph first, or that comes back still casting
@@ -258,8 +308,9 @@ namespace MenuPose
         }
         REL::Relocation<std::uintptr_t> vtbl{ RE::PlayerCharacter::VTABLE[0] };
         PlayerUpdateHook::_Update = vtbl.write_vfunc(PLAYER_UPDATE, PlayerUpdateHook::Update);
+        FindFeetOfSkyrim();
         supported = true;
-        logger::info("[MenuPose] ready.");
+        logger::info("[MenuPose] ready{}.", fosEnabled ? ", with Feet of Skyrim off in menus" : "");
     }
 
     bool Supported() { return supported; }
@@ -320,6 +371,7 @@ namespace MenuPose
             return;
         }
         active           = false;
+        ReleaseFeetOfSkyrim();
         auto* player     = RE::PlayerCharacter::GetSingleton();
         auto* middleHigh = MiddleHigh(player);
         if (!world || !middleHigh) {
@@ -396,6 +448,7 @@ namespace MenuPose
             return;
         }
         // the world graph back first, so the load tears down what it built. the stand-in goes, as its skeleton is about to
+        ReleaseFeetOfSkyrim();
         if (active) {
             active = false;
             if (auto* middleHigh = MiddleHigh(RE::PlayerCharacter::GetSingleton()); middleHigh && world) {
