@@ -795,6 +795,14 @@ namespace
         return merchant && merchant->Get3D(false) ? merchant : nullptr;
     }
 
+    // whether Immersive HUD's global that hides the sneak eye is set, which the vignette stands in for in a menu. by its editor ID, which
+    // globals keep, so it's found wherever it's defined. none without the mod
+    bool SneakEyeDisabled()
+    {
+        static auto* global = RE::TESForm::LookupByEditorID<RE::TESGlobal>("iHUD_DisableSneak");
+        return global && global->value != 0.0f;
+    }
+
     // whether Immersive Interactions, in its Force 3rd Person camera mode, will put the player back in first person once its looting
     // animation's done, which it does a frame or two after the menu closes. none without the mod
     bool InteractionsReturnsToFirstPerson()
@@ -1676,7 +1684,7 @@ void MenuCamera::UpdateShade(float interval)
     constexpr float CHECK = 0.25f;  // seconds between detection checks
 
     auto* player = RE::PlayerCharacter::GetSingleton();
-    const bool sneaking = shadeAllowed && Settings::values.sneakVignette && player->IsSneaking();
+    const bool sneaking = shadeAllowed && Settings::values.sneakVignette && !SneakEyeDisabled() && player->IsSneaking();
     if (sneaking) {
         shadeCheckIn -= interval;
         if (shadeCheckIn <= 0.0f) {
