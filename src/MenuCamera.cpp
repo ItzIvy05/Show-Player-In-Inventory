@@ -238,6 +238,16 @@ namespace
             modifier.values[Modifier::BlinkLeft] = 0.0f;
             modifier.values[Modifier::BlinkRight] = 0.0f;
         }
+        // a blink caught closing or opening rewrites the lids shut on the next face update, so it goes back to waiting. unk21A is the
+        // engine's own eyes-shut hold, left alone
+        if (!face->unk21A) {
+            face->eyesBlinkingStage = RE::BSFaceGenAnimationData::EyesBlinkingStage::BlinkDelay;
+            if (auto& lids = face->modifier3; lids.values && lids.count > Modifier::BlinkRight) {
+                lids.values[Modifier::BlinkLeft] = 0.0f;
+                lids.values[Modifier::BlinkRight] = 0.0f;
+                lids.isUpdated = false;
+            }
+        }
     }
 
     void NeutralFace(RE::Actor* actor)
