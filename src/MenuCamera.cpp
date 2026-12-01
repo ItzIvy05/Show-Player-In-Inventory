@@ -1075,11 +1075,12 @@ void MenuCamera::Start(std::string_view menuName)
     const bool scripted = controls && controls->data.povScriptMode;
     // and in combat only if asked
     const bool fighting = !Settings::values.showInCombat && player->IsInCombat();
-    // a looting animation's script can hold the view as the container opens. in third person already there's no switch of its left to
-    // wait for, so the camera's taken over at once, easing in from the game's view rather than holding it till the script lets go
+    // a script can hold the view in third person through an animation, as Immersive Interactions does looting and sitting cross-legged to
+    // wait. already in third person there's no switch of its to wait out, so the camera's taken over at once, easing in from the game's
+    // view rather than holding it till the script lets go
     const bool container   = menuName == RE::ContainerMenu::MENU_NAME;
     const bool thirdPerson = camera->currentState->id == RE::CameraState::kThirdPerson;
-    const bool waitScript  = scripted && !(container && thirdPerson);
+    const bool waitScript  = scripted && !thirdPerson;
     const bool easeIn      = std::exchange(retried, false) || (scripted && !waitScript);
     if (!allowed || ownCamera || waitScript || fighting) {
         // Looting animations may briefly own the view or be partway into their pose when the container opens.
@@ -1360,9 +1361,10 @@ void MenuCamera::Start(std::string_view menuName)
         options.flags |= FUCK::CameraSessionFlags::kFrameUpperBody;
     }
 
-    // an animation can kneel the player at a chest, or settle them into a seat or bed, so the framing follows. framed from the chest up,
-    // it follows drawing a weapon or crouching too, as idle sway doesn't change the upper body's measure
-    if (looting || seated || upperBody) {
+    // an animation can kneel the player at a chest, settle them into a seat or bed, or stand them up from petting a dog as the menu opens,
+    // so the framing follows on foot too. framed from the chest up, it follows drawing a weapon or crouching, as idle sway doesn't change
+    // the upper body's measure. not riding or on the move, whose views FUCK places from behind, nor at a bench, framed by its own view
+    if (looting || seated || upperBody || (!riding && !moving && !bench)) {
         options.flags |= FUCK::CameraSessionFlags::kFollowPose;
     }
 
