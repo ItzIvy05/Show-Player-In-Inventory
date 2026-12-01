@@ -385,15 +385,18 @@ namespace MenuPose
         }
         middleHigh->currentMovementSpeed = speedAtOpen;
 
-        const Gear now = GearOf(player);
-        standInGear    = now;
-        if (now != gearAtOpen && Rebuild(player, middleHigh)) {
+        // a 3D rebuilt in the menu (a preset loaded) leaves the parked graph on a skeleton that's gone, and binding it again can fail, so
+        // the world gets a fresh graph then too
+        const Gear now     = GearOf(player);
+        const bool rebuilt = player->Get3D1(false) != world3D[0] || player->Get3D1(true) != world3D[1];
+        standInGear        = now;
+        if ((now != gearAtOpen || rebuilt) && Rebuild(player, middleHigh)) {
             world.reset();
             standIn.reset();
             standIn3D       = nullptr;
             drawnAtOpen     = false;
             finishedSheathe = false;
-            logger::info("[MenuPose] out, gear changed in the menu, so the world got a fresh graph.");
+            logger::info("[MenuPose] out, {} in the menu, so the world got a fresh graph.", rebuilt ? "the player's 3D was rebuilt" : "gear changed");
             return;
         }
 
