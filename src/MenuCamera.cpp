@@ -924,13 +924,14 @@ namespace
         static inline REL::Relocation<decltype(CanNotify)> _CanNotify;
     };
 
-    // adjusts the open 3D book model live when settings change while BookMenu is open, and runs the camera for a book read in the world.
-    // one read from an item menu is that menu's, which runs it
+    // adjusts the open 3D book model live when settings change while BookMenu is open, and runs the camera for a book read in the world,
+    // and for one read from an item menu, which closes that menu while the book's open
     struct BookMenuHook {
         static void AdvanceMovie(RE::BookMenu* a_this, float a_interval, std::uint32_t a_currentTime) {
             _AdvanceMovie(a_this, a_interval, a_currentTime);
             ItemDisplay::UpdateBookModel(a_this);
-            if (auto* camera = MenuCamera::GetSingleton(); camera->IsShowing(RE::BookMenu::MENU_NAME)) {
+            if (auto* camera = MenuCamera::GetSingleton();
+                camera->IsShowing(RE::BookMenu::MENU_NAME) || (camera->IsActive() && EventProcessor::GetSingleton()->IsBookOverMenu())) {
                 camera->Update(a_interval);
             }
         }
