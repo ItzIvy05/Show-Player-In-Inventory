@@ -10,7 +10,7 @@ namespace Settings
     {
         bool enabled           = true;
         bool animateCharacter  = true;
-        bool separatePose      = true;  // a graph of their own in menus, so the world one carries on after (see MenuPose)
+        bool separatePose      = false;  // a graph of their own in menus, so the world one carries on after (see MenuPose)
         bool turnCharacter     = false;
         bool hideObstructions  = true;
         bool sneakVignette     = true;

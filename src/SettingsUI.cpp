@@ -2,7 +2,6 @@
 #include "EventProcessor.h"
 #include "ItemDisplay.h"
 #include "MenuCamera.h"
-#include "MenuPose.h"
 #include "Settings.h"
 
 #include <IconsFontAwesome6.h>
@@ -425,9 +424,7 @@ namespace
             if (Checkbox("$SPII_Animate"_T, values.animateCharacter, "$SPII_AnimateTT"_T)) {
                 camera->ApplyAnimation();
             }
-            if (MenuPose::Supported()) {
-                Checkbox("$SPII_SeparatePose"_T, values.separatePose, "$SPII_SeparatePoseTT"_T);
-            }
+            Checkbox("$SPII_SeparatePose"_T, values.separatePose, "$SPII_SeparatePoseTT"_T);
             Checkbox("$SPII_SneakVignette"_T, values.sneakVignette, "$SPII_SneakVignetteTT"_T);
             EndSection();
 

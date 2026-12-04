@@ -6,18 +6,15 @@ namespace
 {
     using ManagerPtr = RE::BSTSmartPointer<RE::BSAnimationGraphManager>;
 
-    // AE 1.6.1170: the reference's graph build (the Load3D path when the holder has no manager), the holder's install, and its bind to
-    // the loaded 3D
+    // the reference's graph build (the Load3D path when the holder has no manager), the holder's install, and its bind to the loaded 3D
     using BuildGraphs_t = void(RE::TESObjectREFR*);
     using Install_t     = bool(RE::IAnimationGraphManagerHolder*, ManagerPtr&);
     using BindTo3D_t    = bool(RE::IAnimationGraphManagerHolder*);
-    constexpr std::uint64_t BUILD_GRAPHS = 20103;
-    constexpr std::uint64_t INSTALL      = 32900;
-    constexpr std::uint64_t BIND_TO_3D   = 32894;
+    const REL::RelocationID BUILD_GRAPHS{ 19709, 20103 };
+    const REL::RelocationID INSTALL     { 32156, 32900 };
+    const REL::RelocationID BIND_TO_3D  { 32150, 32894 };
 
     constexpr std::size_t PLAYER_UPDATE = 0xAD;
-
-    bool supported = false;
 
     ManagerPtr      world;
     ManagerPtr      standIn;  // kept between menus while its 3D and the gear in hand are the same
@@ -99,6 +96,7 @@ namespace
 
     bool drawnAtOpen      = false;  // the stand-in drew, so it isn't kept for a menu opened sheathed
     bool finishedSheathe  = false;  // opened mid-sheathe, so the stand-in played it out and isn't kept
+    bool standInSneaking  = false;  // the stand-in's crouched, kept with it
 
     // stepped inside one paused frame, so a draw or sheathe has played out before anything's drawn. 2 s reaches the end of any vanilla
     // clip, and 1.2 s past it lets it blend into its idle
@@ -162,6 +160,24 @@ namespace
                          static_cast<int>(state->GetWeaponState()));
         }
         return arrived;
+    }
+
+    // a fresh graph stands upright whatever the player's doing, so one sneaking is crouched on whichever graph is in, as the game would
+    // once they pressed sneak, and stood back up if they've stopped
+    void MatchSneak(RE::PlayerCharacter* player, bool& crouched)
+    {
+        const bool sneaking = player->IsSneaking();
+        if (sneaking == crouched) {
+            return;
+        }
+        stepping = true;
+        player->SetGraphVariableBool("IsSneaking", sneaking);
+        player->NotifyAnimationGraph(sneaking ? "SneakStart" : "SneakStop");
+        for (int i = 0; i < SETTLE_STEPS; ++i) {
+            player->UpdateAnimation(STEP);
+        }
+        stepping = false;
+        crouched = sneaking;
     }
 
     // a fresh graph stands unarmed whatever's held, so a weapon that's out is drawn on it. mid-draw or mid-sheathe the weapon is still
@@ -239,7 +255,7 @@ namespace
         HoldFeetOfSkyrim();
     }
 
-    // a menu ends a held cast on whichever graph is in, so it's ended on the world graph first, or that comes back still casting
+    // a cast carries on through a menu on the world graph, which a stand-in would cut off, so the player keeps their own then
     bool Casting(RE::PlayerCharacter* player)
     {
         for (const auto source : { RE::MagicSystem::CastingSource::kLeftHand, RE::MagicSystem::CastingSource::kRightHand,
@@ -262,7 +278,7 @@ namespace
         }
         middleHigh->animationGraphManager.reset();
         middleHigh->animationVariableCache = nullptr;
-        static REL::Relocation<BuildGraphs_t> build{ REL::ID(BUILD_GRAPHS) };
+        static REL::Relocation<BuildGraphs_t> build{ BUILD_GRAPHS };
         build(player);
         if (!middleHigh->animationGraphManager || middleHigh->animationGraphManager == standIn) {
             logger::warn("[MenuPose] no fresh world graph came back, so the parked one goes back as caught.");
@@ -274,6 +290,8 @@ namespace
                 player->SetGraphVariableInt(HAND_VARIABLES[i], hand[i]);
             }
         }
+        bool crouched = false;
+        MatchSneak(player, crouched);
         auto* state = player->AsActorState();
         if (state && state->GetWeaponState() == RE::WEAPON_STATE::kDrawn) {
             state->actorState2.weaponState = RE::WEAPON_STATE::kSheathed;
@@ -301,33 +319,24 @@ namespace MenuPose
 {
     void Install()
     {
-        const auto version = REL::Module::get().version();
-        if (!REL::Module::IsAE() || version >= REL::Version(1, 7, 0, 0)) {
-            logger::info("[MenuPose] off on {}, as its engine calls are read from AE 1.6.", version.string());
-            return;
-        }
         REL::Relocation<std::uintptr_t> vtbl{ RE::PlayerCharacter::VTABLE[0] };
         PlayerUpdateHook::_Update = vtbl.write_vfunc(PLAYER_UPDATE, PlayerUpdateHook::Update);
         FindFeetOfSkyrim();
-        supported = true;
         logger::info("[MenuPose] ready{}.", fosEnabled ? ", with Feet of Skyrim off in menus" : "");
     }
 
-    bool Supported() { return supported; }
+    bool Active() { return active; }
 
     void Begin(std::string_view menuName)
     {
-        if (!supported || active || !Settings::values.separatePose) {
+        if (active || !Settings::values.separatePose) {
             return;
         }
         auto* player     = RE::PlayerCharacter::GetSingleton();
         auto* middleHigh = MiddleHigh(player);
         auto* current3D  = player ? player->Get3D() : nullptr;
-        if (!middleHigh || !current3D || !middleHigh->animationGraphManager) {
+        if (!middleHigh || !current3D || !middleHigh->animationGraphManager || Casting(player)) {
             return;
-        }
-        if (Casting(player)) {
-            player->InterruptCast(false);
         }
         world          = middleHigh->animationGraphManager;
         world3D[0]     = player->Get3D1(false);
@@ -338,17 +347,18 @@ namespace MenuPose
         auto*      holder = static_cast<RE::IAnimationGraphManagerHolder*>(player);
         const bool kept   = standIn && standIn3D == current3D && standInGear == gearAtOpen;
         if (kept) {
-            static REL::Relocation<Install_t> install{ REL::ID(INSTALL) };
+            static REL::Relocation<Install_t> install{ INSTALL };
             install(holder, standIn);
         } else {
             standIn.reset();
             // off by hand, as the engine's own null path tears the old manager down, and it has to come back as caught
             middleHigh->animationGraphManager.reset();
             middleHigh->animationVariableCache = nullptr;
-            static REL::Relocation<BuildGraphs_t> build{ REL::ID(BUILD_GRAPHS) };
+            static REL::Relocation<BuildGraphs_t> build{ BUILD_GRAPHS };
             build(player);
-            standIn   = middleHigh->animationGraphManager;
-            standIn3D = current3D;
+            standIn         = middleHigh->animationGraphManager;
+            standIn3D       = current3D;
+            standInSneaking = false;
         }
         if (!middleHigh->animationGraphManager || middleHigh->animationGraphManager == world) {
             logger::error("[MenuPose] no stand-in graph came back in {}, so the player keeps their own.", menuName);
@@ -360,6 +370,7 @@ namespace MenuPose
         active      = true;
         speedAtOpen = middleHigh->currentMovementSpeed;
         Quiet(player);
+        MatchSneak(player, standInSneaking);
         MatchWeapon(player);
         Hold();
         logger::info("[MenuPose] in, {}, {} stand-in.", menuName, kept ? "kept" : "new");
@@ -401,14 +412,14 @@ namespace MenuPose
         }
 
         auto* holder = static_cast<RE::IAnimationGraphManagerHolder*>(player);
-        static REL::Relocation<Install_t> install{ REL::ID(INSTALL) };
+        static REL::Relocation<Install_t> install{ INSTALL };
         if (!install(holder, world) || middleHigh->animationGraphManager != world) {
             logger::warn("[MenuPose] the engine didn't take the world graph back, so it went back by hand.");
             PutBackByHand(middleHigh, world);
         }
         // the parked graph is bound to the skeleton it was built on, so a 3D rebuilt in the menu gets it bound again as a load does
         if (player->Get3D1(false) != world3D[0] || player->Get3D1(true) != world3D[1]) {
-            static REL::Relocation<BindTo3D_t> bind{ REL::ID(BIND_TO_3D) };
+            static REL::Relocation<BindTo3D_t> bind{ BIND_TO_3D };
             const bool bound = bind(holder);
             logger::warn("[MenuPose] the player's 3D was rebuilt in the menu, world graph bound again ({}).", bound);
         }
@@ -447,16 +458,13 @@ namespace MenuPose
 
     void Reset()
     {
-        if (!supported) {
-            return;
-        }
         // the world graph back first, so the load tears down what it built. the stand-in goes, as its skeleton is about to
         ReleaseFeetOfSkyrim();
         if (active) {
             active = false;
             if (auto* middleHigh = MiddleHigh(RE::PlayerCharacter::GetSingleton()); middleHigh && world) {
                 auto* holder = static_cast<RE::IAnimationGraphManagerHolder*>(RE::PlayerCharacter::GetSingleton());
-                static REL::Relocation<Install_t> install{ REL::ID(INSTALL) };
+                static REL::Relocation<Install_t> install{ INSTALL };
                 if (!install(holder, world) || middleHigh->animationGraphManager != world) {
                     PutBackByHand(middleHigh, world);
                 }

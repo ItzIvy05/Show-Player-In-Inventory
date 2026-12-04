@@ -1,13 +1,13 @@
 #pragma once
 
 // while the player's shown in a paused menu, their world animation graph is parked and an idle one stands in, so a fall, run or swim
-// carries on from where it was caught once the menu closes. AE 1.6 only, as the engine calls it uses are read from there
+// carries on from where it was caught once the menu closes
 namespace MenuPose
 {
     void Install();
 
-    // whether it runs on this game version
-    [[nodiscard]] bool Supported();
+    // a stand-in's in, so the player's shown at rest, whatever they were doing
+    [[nodiscard]] bool Active();
 
     // from MenuCamera::Start, in a menu that pauses, with the player as the one shown, on foot and out of furniture, before their speed
     // is read
