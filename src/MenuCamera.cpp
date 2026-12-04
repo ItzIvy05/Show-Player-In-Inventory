@@ -580,7 +580,7 @@ namespace
         float nearest = REACH;
         const RE::NiPoint3 from = player->GetPosition();
         RE::TES::GetSingleton()->ForEachReferenceInRange(player, REACH, [&](auto&& a_ref) {
-            auto* candidate = RefOf(a_ref);
+            RE::TESObjectREFR* candidate = RefOf(a_ref);
             auto* base = candidate ? candidate->GetBaseObject() : nullptr;
             auto* furniture = base ? base->As<RE::TESFurniture>() : nullptr;
             if (furniture && furniture->HasKeywordString("DLC2StaffEnchanter")) {
@@ -1264,7 +1264,8 @@ void MenuCamera::Start(std::string_view menuName)
     //   pickpocketing too, side on to the pair (AimAtMark), and never turned
     // - in a conversation the same, but a follower shown already faces the player, so the view comes from the player's side
     // - a merchant shown is seen from their front, or wherever's clear (AimAtMerchant), chest up and never turned
-    const bool looting = menuName == RE::ContainerMenu::MENU_NAME && !shownFollower;
+    // a stand-in pose (MenuPose) shows the player at rest, so looting's framed as any other menu
+    const bool looting = menuName == RE::ContainerMenu::MENU_NAME && !shownFollower && !MenuPose::Active();
     const bool fromBehind = looting;
     const bool seated = sitting || lying;
     const bool talking = RE::UI::GetSingleton()->IsMenuOpen(RE::DialogueMenu::MENU_NAME);
