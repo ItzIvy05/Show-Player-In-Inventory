@@ -7,13 +7,24 @@ public:
     void Register();
     void ApplyLiveSettings();
 
+    // a menu the player could be shown in is open, shown or not
+    [[nodiscard]] bool IsMenuOpen() const { return menuOpen; }
+
+    // a book read from an item menu is open, which closed that menu and keeps its camera going till it's back
+    [[nodiscard]] bool IsBookOverMenu() const { return bookOverMenu; }
+
 private:
+    // how long after a book from an item menu is put away the camera waits for the game to open that menu again
+    static constexpr int BOOK_REOPEN_FRAMES = 30;
+
     void OnMenu(std::string_view menuName, bool opening);
-    void QueueStop();
+    void QueueStop(int frames);
+    void StopAfter(std::uint32_t generation, int frames);
 
     FUCK::MenuEventListener listener;
     std::string activeMenu;
     std::uint32_t stopGeneration = 0;
     bool menuOpen = false;
     bool tweenOpen = false;
+    bool bookOverMenu = false;
 };
