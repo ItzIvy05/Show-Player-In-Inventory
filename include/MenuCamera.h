@@ -17,6 +17,7 @@ public:
     void        RetryContainerStart();
     void        ResetCamera();
     void        ApplyFraming();
+    void        SetReadingBook(bool reading);
     void        ApplyUpperBody();
     void        ApplyStartView();
     void        ApplyAnimation();

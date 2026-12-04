@@ -143,12 +143,18 @@ namespace
     constexpr float WIDE_FRAME_SHIFT_SUPER = -0.4f;
     constexpr float WIDE_ASPECT            = 43.0f / 18.0f;
     constexpr float SUPER_WIDE_ASPECT      = 32.0f / 9.0f;
+    constexpr float BOOK_FRAME_SHIFT       =  0.2f;  // reading, right of where they are at 16:9
+    constexpr float BOOK_EDGE_ROOM         =  0.5f;  // and no nearer the screen's right edge than this, in half its height
 
     // the Tilt Offset, in radians
     float GetTilt()
     {
         return Settings::values.tilt * RE::NI_PI / 180.0f;
     }
+
+    // a book's open, over an item menu or read in the world, and how far the framing's eased over for it, 0 to 1
+    bool  readingBook = false;
+    float bookPan     = 0.0f;
 
     // how far right or left the player is moved from the default framing
     float GetFrameShift()
@@ -188,7 +194,16 @@ namespace
         // in half the screen's height from its middle, where the list keeps its width as the screen widens
         const float across = bench ? BENCH_ACROSS : FRAMING_ACROSS;
         const float list = listEdge * 2.0f * aspect;
-        const float x = list - NORMAL_ASPECT + across * (2.0f * NORMAL_ASPECT - list) + GetFrameShift();
+        const float base = list - NORMAL_ASPECT + across * (2.0f * NORMAL_ASPECT - list);
+        float       x    = base + GetFrameShift();
+
+        // reading, where they are at 16:9 and a little further right, making room for the open book left of them. only ever further right,
+        // and not off the screen's edge, with a Horizontal Offset of the user's that puts them near it already
+        if (bookPan > 0.0f) {
+            const float reading = bookPan * bookPan * (3.0f - 2.0f * bookPan);
+            const float book    = std::max(x, std::min(base + Settings::values.frameShift + BOOK_FRAME_SHIFT, aspect - BOOK_EDGE_ROOM));
+            x += (book - x) * reading;
+        }
         return { x / aspect, MIDDLE_Y + Settings::values.frameShiftY, HALF_HEIGHT * FovZoom() };
     }
 
@@ -1398,6 +1413,7 @@ void MenuCamera::Start(std::string_view menuName)
     framingMargin = options.framingMargin;
     // framed from the start unless a bench's own view is placed, so it's what a reset goes back to
     options.startFramed = !bench || !bench->shot;
+    bookPan             = readingBook ? 1.0f : 0.0f;  // starting with a book open, as one read in the world, framed for it at once
     options.framingRect = GetFraming(GetListEdge(), benchFraming);
     if (options.startFramed) {
         options.startFov  = Settings::values.startFov;
@@ -1557,6 +1573,13 @@ void MenuCamera::Update(float interval)
 
     // FUCK-RACE's cap, so one long frame can't skip the idle ahead
     interval = std::min(interval, 0.1f);
+
+    // a book opened or put away eases the framing over for it, framed afresh each step as FUCK takes a new area at once
+    constexpr float BOOK_PAN_TIME = 0.4f;  // seconds
+    if (const float to = readingBook ? 1.0f : 0.0f; bookPan != to) {
+        bookPan = to > bookPan ? std::min(bookPan + interval / BOOK_PAN_TIME, to) : std::max(bookPan - interval / BOOK_PAN_TIME, to);
+        ApplyFraming();
+    }
 
     // a paused world skips the animation and scene update of the one shown, their horse, and anyone they hold, so it's done here (see
     // IsAnimatedHere for who's left out). with skyrim souls the game runs it itself. the horse first, as the rider sits on it
@@ -1826,6 +1849,12 @@ void MenuCamera::ApplyFraming()
         benchShift  = shift;
         benchShiftY = shiftY;
     }
+}
+
+// a book opened or was put away, which the framing eases over for (Update)
+void MenuCamera::SetReadingBook(bool reading)
+{
+    readingBook = reading;
 }
 
 // the Starting FOV or Tilt Offset changed while shown, so a framed view moves to them, and a reset or newly framed item goes back to
