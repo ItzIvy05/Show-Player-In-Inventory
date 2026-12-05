@@ -2,7 +2,7 @@
 
 #include "Settings.h"
 
-#include <FUCK_Camera.h>
+#include "API/FUCK_Camera.h"
 
 // FUCK's camera over the third-person camera, this side gets the player ready and puts them back
 class MenuCamera : public REX::Singleton<MenuCamera>, public FUCK::ICameraClient

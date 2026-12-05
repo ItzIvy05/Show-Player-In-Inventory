@@ -1,48 +1,65 @@
 {
-    "version": 3,
-    "configurePresets": [
-      {
-        "name": "base",
-        "hidden": true,
-        "generator": "Ninja",
-        "binaryDir": "${sourceDir}/build/${presetName}",
-        "installDir": "${sourceDir}/install/${presetName}",
-        "architecture": {
-          "value": "x64",
-          "strategy": "external"
-        },
-        "cacheVariables": {
-          "CMAKE_CXX_COMPILER": "cl.exe",
-          "CMAKE_CXX_FLAGS": "/permissive- /Zc:preprocessor /EHsc /MP /W4 -DWIN32_LEAN_AND_MEAN -DNOMINMAX -DUNICODE -D_UNICODE",
-          "CMAKE_TOOLCHAIN_FILE": "$env{VCPKG_ROOT}/scripts/buildsystems/vcpkg.cmake",
-          "VCPKG_OVERLAY_PORTS": {
-            "type": "STRING",
-            "value": "${sourceDir}/cmake/ports/"
-          },
-          "VCPKG_TARGET_TRIPLET": "x64-windows-static",
-          "CMAKE_MSVC_RUNTIME_LIBRARY": "MultiThreaded$<$<CONFIG:Debug>:Debug>",
-          "CMAKE_EXPORT_COMPILE_COMMANDS": "ON"
-        }
+  "version": 3,
+  "cmakeMinimumRequired": {
+    "major": 3,
+    "minor": 21,
+    "patch": 0
+  },
+  "configurePresets": [
+    {
+      "name": "cmake-dev",
+      "hidden": true,
+      "cacheVariables": {
+        "CMAKE_CONFIGURATION_TYPES": "Debug;Release",
+        "CMAKE_CXX_FLAGS": "/EHsc /MP /W4 /WX /external:W0 $penv{CXXFLAGS}",
+        "CMAKE_CXX_FLAGS_RELEASE": "/O2 /DNDEBUG"
       },
-        {
-            "name": "debug",
-            "inherits": ["base"],
-            "displayName": "Debug",
-            "cacheVariables": { "CMAKE_BUILD_TYPE": "Debug" }
-        },
-      {
-        "name": "release",
-        "inherits": [ "base" ],
-        "displayName": "Release",
-        "cacheVariables": { "CMAKE_BUILD_TYPE": "Release" }
+      "errors": {
+        "deprecated": true
       },
-      {
-        "name": "relwithdebuginfo",
-        "inherits": [ "base" ],
-        "displayName": "RelWithDebInfo",
-        "cacheVariables": {
-          "CMAKE_BUILD_TYPE": "RelWithDebInfo"
-        }
+      "warnings": {
+        "deprecated": true,
+        "dev": true
       }
-    ]
+    },
+    {
+      "name": "vcpkg",
+      "hidden": true,
+      "toolchainFile": "$env{VCPKG_ROOT}/scripts/buildsystems/vcpkg.cmake",
+      "cacheVariables": {
+        "VCPKG_OVERLAY_PORTS": "${sourceDir}/cmake/ports/"
+      }
+    },
+    {
+      "name": "windows",
+      "hidden": true,
+      "cacheVariables": {
+        "CMAKE_MSVC_RUNTIME_LIBRARY": "MultiThreaded$<$<CONFIG:Debug>:Debug>",
+        "VCPKG_TARGET_TRIPLET": "x64-windows-static"
+      }
+    },
+    {
+      "name": "vs2022",
+      "hidden": true,
+      "generator": "Visual Studio 17 2022",
+      "toolset": "v143"
+    },
+    {
+      "name": "vs2022-windows-vcpkg",
+      "binaryDir": "${sourceDir}/build",
+      "inherits": [
+        "cmake-dev",
+        "vcpkg",
+        "windows",
+        "vs2022"
+      ]
+    }
+  ],
+  "buildPresets": [
+    {
+      "name": "vs2022-windows-vcpkg",
+      "configurePreset": "vs2022-windows-vcpkg",
+      "configuration": "Release"
+    }
+  ]
 }

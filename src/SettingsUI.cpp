@@ -4,7 +4,7 @@
 #include "MenuCamera.h"
 #include "Settings.h"
 
-#include <IconsFontAwesome6.h>
+#include "API/IconsFontAwesome6.h"
 
 namespace
 {
