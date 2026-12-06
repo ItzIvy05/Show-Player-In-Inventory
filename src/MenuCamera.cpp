@@ -4,12 +4,31 @@
 #include "ItemDisplay.h"
 #include "MenuPose.h"
 #include "SettingsUI.h"
+#include "TrueDirectionalMovementAPI.h"
 
 // windows.h macro
 #undef GetObject
 
 namespace
 {
+    // True Directional Movement turns the player to where the camera looks with a weapon or magic out, so in a menu that doesn't pause,
+    // with FUCK's camera in front, it turned their back on it. its directional movement is off while they're shown
+    bool g_tdmHeld = false;
+
+    void HoldTDM(bool a_hold)
+    {
+        static auto* tdm = static_cast<TDM_API::IVTDM1*>(TDM_API::RequestPluginAPI(TDM_API::InterfaceVersion::V1));
+        if (!tdm || a_hold == g_tdmHeld) {
+            return;
+        }
+        if (a_hold) {
+            g_tdmHeld = tdm->RequestDisableDirectionalMovement(SKSE::GetPluginHandle()) == TDM_API::APIResult::OK;
+        } else {
+            tdm->ReleaseDisableDirectionalMovement(SKSE::GetPluginHandle());
+            g_tdmHeld = false;
+        }
+    }
+
     // the body framed from the top of the screen nearly to the bottom, as -1 to 1 from the bottom up
     constexpr float FRAMING_TOP    = 1.0f;
     constexpr float FRAMING_BOTTOM = -0.9f;
@@ -1256,10 +1275,11 @@ void MenuCamera::Start(std::string_view menuName)
     const bool holding = !held.empty();
 
     // how the one shown meets the camera:
-    // - they turn to face it: a follower, or the player with Turn Character on
+    // - they turn to face it: the player with Turn Character on
     // - it comes round to their front instead (looking down along them, lying down): with Turn Character off, and always when sitting,
     //   lying down, riding, or holding someone. turning them would take them off the seat or bed, and the game or a mod only brings a
-    //   horse or whoever they hold round with them over a few frames, so it'd be seen catching up
+    //   horse or whoever they hold round with them over a few frames, so it'd be seen catching up. a follower or whoever's given a gift
+    //   too, left as they stand or sit
     // - looting, or on the move, it stays behind them, as turning them away from the chest looks wrong and the view should follow them.
     //   pickpocketing too, side on to the pair (AimAtMark), and never turned
     // - in a conversation the same, but a follower shown already faces the player, so the view comes from the player's side
@@ -1282,8 +1302,10 @@ void MenuCamera::Start(std::string_view menuName)
         }
     }
 
-    const bool turnable      = !shownMerchant && !crafting && !riding && !holding && !Settings::IsManakin(shownFollower);
-    const bool turnCharacter = turnable && (shownFollower != nullptr || (Settings::values.turnCharacter && !fromBehind && !seated));
+    // whoever's shown in the player's place can be in a seat or bed of their own, so isn't turned by hand either
+    const bool otherSeated   = shownOther && shownOther->AsActorState()->GetSitSleepState() != RE::SIT_SLEEP_STATE::kNormal;
+    const bool turnable      = !shownOther && !crafting && !riding && !holding;
+    const bool turnCharacter = turnable && Settings::values.turnCharacter && !fromBehind && !seated;
     const bool cameraToFront = !shownMerchant && !crafting && !moving && !fromBehind && (!turnCharacter || (talking && shownFollower));
 
     // a fresh camera for a front view, so it doesn't vary with how the player was looking, in a conversation, whose camera isn't the
@@ -1377,7 +1399,7 @@ void MenuCamera::Start(std::string_view menuName)
     }
 
     // no turning from behind, on a seat, in a bed, on a horse, holding someone, or a merchant, where it would look wrong
-    if (fromBehind || seated || riding || holding || shownMerchant || crafting) {
+    if (fromBehind || seated || otherSeated || riding || holding || shownMerchant || crafting) {
         options.flags |= FUCK::CameraSessionFlags::kNoTurning;
     }
 
@@ -1421,6 +1443,7 @@ void MenuCamera::Start(std::string_view menuName)
         options.startTilt = GetTilt();
     }
 
+    HoldTDM(subject == player);
     if (!FUCK::BeginCameraSession(options)) {
         logger::warn("[MenuCamera] FUCK's camera wouldn't start.");
         active = true;  // let Stop undo the setup above
@@ -1495,6 +1518,7 @@ void MenuCamera::Stop()
 
     // FUCK's camera comes off first, then everything Start changed goes back
     FUCK::EndCameraSession(this);
+    HoldTDM(false);
     RemoveShade();
     ShowPlayer();
 
@@ -1564,7 +1588,8 @@ void MenuCamera::Update(float interval)
     if (turnOnStop && (!Settings::values.turnOnStop || paused)) {
         stoppedFor = 0.0f;
     } else if (turnOnStop) {
-        auto* process = RE::PlayerCharacter::GetSingleton()->GetActorRuntimeData().currentProcess;
+        auto* player = RE::PlayerCharacter::GetSingleton();
+        auto* process = player->GetActorRuntimeData().currentProcess;
         const float speed = process && process->middleHigh ? process->middleHigh->currentMovementSpeed : 0.0f;
         stoppedFor = speed > MOVING_SPEED ? 0.0f : stoppedFor + interval;
         if (stoppedFor >= TURN_AFTER && FUCK::FaceCameraSubject(this, true)) {
