@@ -4,7 +4,7 @@
 #include "MenuCamera.h"
 #include "Settings.h"
 
-#include <IconsFontAwesome6.h>
+#include "API/IconsFontAwesome6.h"
 
 namespace
 {
@@ -252,7 +252,7 @@ namespace
         }
     };
 
-    // the field of view framed menus open at, which a framed one open shows at once
+    // the field of view framed menus show, which a framed one open shows at once, framed afresh to fit it
     void StartFovSlider(MenuCamera* camera)
     {
         constexpr float FOV_MIN = 20.0f;
@@ -260,11 +260,8 @@ namespace
 
         if (FUCK::SliderFloat("$SPII_StartFov"_T, &Settings::values.startFov, FOV_MIN, FOV_MAX, "%.0f")) {
             Settings::Save();
-            FUCK::CameraOffsets offsets;
-            if (camera->HasCamera() && FUCK::IsCameraBodyFramed(camera) && FUCK::GetCameraOffsets(camera, offsets)) {
-                offsets.fov = Settings::values.startFov;
-                FUCK::SetCameraOffsets(camera, offsets);
-            }
+            camera->ApplyStartView();
+            camera->ApplyFraming();  // the framing's size goes with it (FovZoom)
         }
         FUCK::SetTooltip("$SPII_StartFovTT"_T);
     }
@@ -389,6 +386,7 @@ namespace
             menus |= Checkbox("$SPII_ShowFollowers"_T,  values.showFollowers,  "$SPII_ShowFollowersTT"_T);
             menus |= Checkbox("$SPII_ShowGifts"_T,      values.showGifts,      "$SPII_ShowGiftsTT"_T);
             menus |= Checkbox("$SPII_ShowPickpocket"_T, values.showPickpocket, "$SPII_ShowPickpocketTT"_T);
+            menus |= Checkbox("$SPII_ShowBooks"_T,      values.showBooks,      "$SPII_ShowBooksTT"_T);
             EndSection();
 
             FUCK::TableNextRow();
@@ -408,6 +406,7 @@ namespace
             EndSection();
             if (menus) {
                 EventProcessor::GetSingleton()->ApplyLiveSettings();
+                ItemDisplay::UpdateBook();  // Books moves where a book read in the world opens
             }
 
             FUCK::EndTable();
@@ -425,6 +424,7 @@ namespace
             if (Checkbox("$SPII_Animate"_T, values.animateCharacter, "$SPII_AnimateTT"_T)) {
                 camera->ApplyAnimation();
             }
+            Checkbox("$SPII_SeparatePose"_T, values.separatePose, "$SPII_SeparatePoseTT"_T);
             Checkbox("$SPII_SneakVignette"_T, values.sneakVignette, "$SPII_SneakVignetteTT"_T);
             EndSection();
 
@@ -445,6 +445,15 @@ namespace
                 camera->ApplyFraming();
             }
             FUCK::SetTooltip("$SPII_VerticalOffsetTT"_T);
+            // degrees down, either way to straight down or up short of the pitch FUCK clamps at
+            constexpr float TILT_RANGE = 60.0f;
+            constexpr float TILT_SPEED = 0.1f;
+            if (FUCK::DragFloat("$SPII_TiltOffset"_T, &values.tilt, TILT_SPEED, -TILT_RANGE, TILT_RANGE, "%.1f")) {
+                values.tilt = std::clamp(values.tilt, -TILT_RANGE, TILT_RANGE);
+                Settings::Save();
+                camera->ApplyStartView();
+            }
+            FUCK::SetTooltip("$SPII_TiltOffsetTT"_T);
             EndSection();
 
             BeginSection("$SPII_Misc"_T);
@@ -457,24 +466,35 @@ namespace
                 FUCK::DrawCameraHelpMarker(HELP_FLAGS);
             }
 
-            FUCK::BeginDisabled(!FUCK::IsCameraModified(camera));
-            if (FUCK::Button("$SPII_ResetCamera"_T)) {
-                camera->ResetCamera();
-            }
-            FUCK::EndDisabled();
-            FUCK::SetTooltip("$SPII_ResetCameraTT"_T);
-
             if (FUCK::Button("$SPII_ResetDefaults"_T)) {
                 Settings::SetDefaults();
                 Settings::Save();
                 EventProcessor::GetSingleton()->ApplyLiveSettings();
                 camera->ApplyAnimation();
                 camera->ApplyFraming();
+                camera->ApplyStartView();
                 camera->ResetCamera();
                 camera->ApplyItemHiding();
                 ItemDisplay::UpdateBook();
             }
             FUCK::SetTooltip("$SPII_ResetDefaultsTT"_T);
+
+            // the Adjust section's own settings back to their defaults, leaving any move made with the camera controls
+            const Settings::Values defaults;
+            const bool adjusted = values.startFov != defaults.startFov || values.frameShift != defaults.frameShift ||
+                                  values.frameShiftY != defaults.frameShiftY || values.tilt != defaults.tilt;
+            FUCK::BeginDisabled(!adjusted);
+            if (FUCK::Button("$SPII_ResetCamera"_T)) {
+                values.startFov    = defaults.startFov;
+                values.frameShift  = defaults.frameShift;
+                values.frameShiftY = defaults.frameShiftY;
+                values.tilt        = defaults.tilt;
+                Settings::Save();
+                camera->ApplyFraming();
+                camera->ApplyStartView();
+            }
+            FUCK::EndDisabled();
+            FUCK::SetTooltip("$SPII_ResetCameraTT"_T);
             EndSection();
 
             FUCK::TableNextColumn();
@@ -540,6 +560,7 @@ namespace
         }
 
         const float startFov = Settings::values.startFov;
+        const float tilt     = Settings::values.tilt;
         Settings::Load();
 
         auto* camera = MenuCamera::GetSingleton();
@@ -547,12 +568,8 @@ namespace
         camera->ApplyAnimation();
         camera->ApplyFraming();
         ItemDisplay::UpdateBook();
-
-        FUCK::CameraOffsets offsets;
-        if (Settings::values.startFov != startFov && camera->HasCamera() && FUCK::IsCameraBodyFramed(camera) &&
-            FUCK::GetCameraOffsets(camera, offsets)) {
-            offsets.fov = Settings::values.startFov;
-            FUCK::SetCameraOffsets(camera, offsets);
+        if (Settings::values.startFov != startFov || Settings::values.tilt != tilt) {
+            camera->ApplyStartView();
         }
     }
 }

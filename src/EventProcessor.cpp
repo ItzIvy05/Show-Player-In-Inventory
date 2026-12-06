@@ -74,9 +74,24 @@ void EventProcessor::OnMenu(std::string_view menuName, bool opening)
         QueueVanillaMenuBlurClear();
     }
 
+    // before the camera starts for one read in the world, so it's framed for the book from the first frame
+    if (menuName == RE::BookMenu::MENU_NAME) {
+        MenuCamera::GetSingleton()->SetReadingBook(opening);
+    }
+
     // every menu it could show the player in, ticked or not, so ticking or unticking it there takes effect at once
     if (opening) {
-        if (!Settings::IsShowableMenu(menuName)) {
+        // a book read from an item menu closes that menu first and opens it again once the book's put away, so the camera it's showing
+        // carries on through the book, whatever Books is set to, as that's only for one read out in the world
+        if (menuName == RE::BookMenu::MENU_NAME && !menuOpen && MenuCamera::GetSingleton()->IsActive()) {
+            menuOpen = true;
+            bookOverMenu = true;
+            activeMenu = menuName;
+            return;
+        }
+
+        // and one opened over an item menu that stays open shows over that menu's camera, so only one read in the world is a menu of its own
+        if (!Settings::IsShowableMenu(menuName) || (menuOpen && menuName == RE::BookMenu::MENU_NAME)) {
             return;
         }
 
@@ -91,24 +106,30 @@ void EventProcessor::OnMenu(std::string_view menuName, bool opening)
     if (menuOpen && menuName == activeMenu) {
         menuOpen = false;
         blurCleared = 0;  // the closing menu takes its own blur away, so there's nothing to give back
-        QueueStop();
+        QueueStop(std::exchange(bookOverMenu, false) ? BOOK_REOPEN_FRAMES : 1);
         QueueVanillaMenuBlurClear();
     }
 }
 
 // a frame or two late, so switching straight to another watched menu (inventory to magic) keeps the camera rather than snapping back and setting up again
-void EventProcessor::QueueStop()
+void EventProcessor::QueueStop(int frames)
 {
-    const auto generation = ++stopGeneration;
-    SKSE::GetTaskInterface()->AddUITask([this, generation] {
-        SKSE::GetTaskInterface()->AddUITask([this, generation] {
-            if (generation != stopGeneration || menuOpen) {
-                return;
-            }
+    StopAfter(++stopGeneration, frames);
+}
 
-            MenuCamera::GetSingleton()->Stop();
-            MenuCamera::GetSingleton()->SetCacheFrozen(tweenOpen);
-        });
+void EventProcessor::StopAfter(std::uint32_t generation, int frames)
+{
+    SKSE::GetTaskInterface()->AddUITask([this, generation, frames] {
+        if (generation != stopGeneration || menuOpen) {
+            return;
+        }
+        if (frames > 0) {
+            StopAfter(generation, frames - 1);
+            return;
+        }
+
+        MenuCamera::GetSingleton()->Stop();
+        MenuCamera::GetSingleton()->SetCacheFrozen(tweenOpen);
     });
 }
 
