@@ -4,31 +4,12 @@
 #include "ItemDisplay.h"
 #include "MenuPose.h"
 #include "SettingsUI.h"
-#include "TrueDirectionalMovementAPI.h"
 
 // windows.h macro
 #undef GetObject
 
 namespace
 {
-    // True Directional Movement turns the player to where the camera looks with a weapon or magic out, so in a menu that doesn't pause,
-    // with FUCK's camera in front, it turned their back on it. its directional movement is off while they're shown
-    bool g_tdmHeld = false;
-
-    void HoldTDM(bool a_hold)
-    {
-        static auto* tdm = static_cast<TDM_API::IVTDM1*>(TDM_API::RequestPluginAPI(TDM_API::InterfaceVersion::V1));
-        if (!tdm || a_hold == g_tdmHeld) {
-            return;
-        }
-        if (a_hold) {
-            g_tdmHeld = tdm->RequestDisableDirectionalMovement(SKSE::GetPluginHandle()) == TDM_API::APIResult::OK;
-        } else {
-            tdm->ReleaseDisableDirectionalMovement(SKSE::GetPluginHandle());
-            g_tdmHeld = false;
-        }
-    }
-
     // the body framed from the top of the screen nearly to the bottom, as -1 to 1 from the bottom up
     constexpr float FRAMING_TOP    = 1.0f;
     constexpr float FRAMING_BOTTOM = -0.9f;
@@ -1443,7 +1424,6 @@ void MenuCamera::Start(std::string_view menuName)
         options.startTilt = GetTilt();
     }
 
-    HoldTDM(subject == player);
     if (!FUCK::BeginCameraSession(options)) {
         logger::warn("[MenuCamera] FUCK's camera wouldn't start.");
         active = true;  // let Stop undo the setup above
@@ -1518,7 +1498,6 @@ void MenuCamera::Stop()
 
     // FUCK's camera comes off first, then everything Start changed goes back
     FUCK::EndCameraSession(this);
-    HoldTDM(false);
     RemoveShade();
     ShowPlayer();
 
