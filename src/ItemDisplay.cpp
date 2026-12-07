@@ -186,6 +186,9 @@ namespace
     // positions based on the default ini value, fInventory3DItemPosYWide
     constexpr float AUTO_DEPTH = -500.0f;
 
+    // the magic menu's preview, lower than the item menus', as its spells sit higher, in the game's units
+    constexpr float AUTO_MAGIC_DROP = 4.0f;
+
     struct AutoLayout
     {
         float aspect;
@@ -798,10 +801,11 @@ namespace
         const float offsetZ = values.itemPreviewY / PIXELS_PER_UNIT;
         const bool  forced  = IsAutoAdjust();
         const auto  layout  = GetAutoLayout();
+        const float drop    = RE::UI::GetSingleton()->IsMenuOpen(RE::MagicMenu::MENU_NAME) ? AUTO_MAGIC_DROP : 0.0f;
         const auto  to = [&](Axis axis) {
             return [&, axis](float base) {
                 if (forced) {
-                    return axis == kX ? AutoPreviewX(layout) : axis == kZ ? layout.previewZ : layout.previewScale;
+                    return axis == kX ? AutoPreviewX(layout) : axis == kZ ? layout.previewZ - drop : layout.previewScale;
                 }
                 return axis == kX ? base + offsetX : axis == kZ ? base + offsetZ : base * PreviewScale();
             };
