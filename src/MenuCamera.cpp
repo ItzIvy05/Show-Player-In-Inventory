@@ -139,7 +139,7 @@ namespace
     }
 
     // the automatic frame shift on wider screens: a base amount for 21:9 (43:18), extra outside crafting menus, and more for 32:9
-    constexpr float WIDE_FRAME_SHIFT       = -0.5f;
+    constexpr float WIDE_FRAME_SHIFT       = -0.35f;
     constexpr float WIDE_FRAME_SHIFT_ITEMS = -0.2f;
     constexpr float WIDE_FRAME_SHIFT_SUPER = -0.4f;
     constexpr float WIDE_ASPECT            = 43.0f / 18.0f;
@@ -186,16 +186,30 @@ namespace
         return RE::PlayerCharacter::GetSingleton()->AsActorState()->GetWeaponState() != RE::WEAPON_STATE::kSheathed;
     }
 
-    // how far right or left the player is moved from the default framing
-    float GetFrameShift()
+    // at a smelter, whose view on a wide screen sits the player further right and turns back the other way a little
+    bool atSmelter = false;
+
+    // how far the screen is from 16:9 to 21:9, 0 to 1. what's set for 16:9 holds there, and wider screens ease over to their own
+    float WideShare()
     {
         const ImVec2 display = FUCK::GetDisplaySize();
         const float  aspect  = display.y > 0.0f ? display.x / display.y : NORMAL_ASPECT;
-        const float  wide    = std::clamp((aspect - NORMAL_ASPECT) / (WIDE_ASPECT - NORMAL_ASPECT), 0.0f, 1.0f);
+        return std::clamp((aspect - NORMAL_ASPECT) / (WIDE_ASPECT - NORMAL_ASPECT), 0.0f, 1.0f);
+    }
+
+    // how far right or left the player is moved from the default framing
+    float GetFrameShift()
+    {
+        constexpr float SMELTER_FRAME_SHIFT = 0.3f;
+        const ImVec2 display = FUCK::GetDisplaySize();
+        const float  aspect  = display.y > 0.0f ? display.x / display.y : NORMAL_ASPECT;
+        const float  wide    = WideShare();
         const float  ultra   = std::clamp((aspect - WIDE_ASPECT) / (SUPER_WIDE_ASPECT - WIDE_ASPECT), 0.0f, 1.0f);
         auto*        ui      = RE::UI::GetSingleton();
         const bool   bench   = ui->IsMenuOpen(RE::CraftingMenu::MENU_NAME) || ui->IsMenuOpen(Settings::STAFF_CRAFTING_MENU.data());
-        return Settings::values.frameShift + (WIDE_FRAME_SHIFT + (bench ? 0.0f : WIDE_FRAME_SHIFT_ITEMS)) * wide + WIDE_FRAME_SHIFT_SUPER * ultra;
+        return Settings::values.frameShift +
+               (WIDE_FRAME_SHIFT + (bench ? 0.0f : WIDE_FRAME_SHIFT_ITEMS) + (bench && atSmelter ? SMELTER_FRAME_SHIFT : 0.0f)) * wide +
+               WIDE_FRAME_SHIFT_SUPER * ultra;
     }
 
     // how much bigger the FOV setting shows the body than at its default. half of what a camera standing still would give: the framing
@@ -237,7 +251,7 @@ namespace
 
         // the spell preview, further right, with the hand held up on the list's side. narrow, less far over, smaller and a little higher,
         // as the camera pans down and out, so a raised hand or a head turned away isn't cut off. FUCK eases over as it changes
-        constexpr float SPELL_FRAME_SHIFT        = 0.45f;
+        constexpr float SPELL_FRAME_SHIFT        = 0.15f;
         constexpr float SPELL_NARROW_FRAME_SHIFT = 0.25f;
         constexpr float SPELL_NARROW_RISE        = 0.12f;  // in half the screen's height
         constexpr float SPELL_NARROW_SCALE       = 0.75f;
@@ -584,6 +598,16 @@ namespace
         float down;
     };
 
+    // every bench view on a wide screen, turned this far further clockwise round the player's chest from above, a smelter's this much
+    // less
+    constexpr float BENCH_ORBIT        = 5.0f * RE::NI_PI / 180.0f;
+    constexpr float SMELTER_ORBIT_BACK = 17.0f * RE::NI_PI / 180.0f;
+
+    float BenchOrbit()
+    {
+        return (BENCH_ORBIT - (atSmelter ? SMELTER_ORBIT_BACK : 0.0f)) * WideShare();
+    }
+
     constexpr BenchShot WORKBENCH_SHOT  { 112.0f, -66.2f, 57.2f, -66.4f, 30.0f };  // also the anvil, and any bench without its own camera
     constexpr BenchShot GRINDSTONE_SHOT { 102.2f, -47.0f, 57.7f, -77.1f, 30.0f };
     constexpr BenchShot ALCHEMY_LAB_SHOT{ 130.4f, -66.6f, 34.9f, -70.8f, 21.5f };  // free-standing, not on a desk
@@ -605,7 +629,8 @@ namespace
 
     // how a workbench is shown. the grindstone, a freestanding alchemy lab or enchanter, and any other bench without its own camera get
     // a hand-set view (shot) with no framing. the rest start from their camera, turned 45 degrees anticlockwise around the player (25
-    // for an alchemy lab or enchanter on a desk, framed from the chest up), and ease into the framing near the list
+    // for an alchemy lab or enchanter on a desk, framed from the chest up), and ease into the framing near the list. on a wide screen,
+    // all then orbit by BenchOrbit
     struct BenchView
     {
         RE::NiTransform game;  // the game's camera as the menu opened
@@ -696,8 +721,12 @@ namespace
             constexpr float RADIANS = RE::NI_PI / 180.0f;
             const RE::NiPoint3 ahead{ std::sin(facing), std::cos(facing), 0.0f };
             const RE::NiPoint3 right{ std::cos(facing), -std::sin(facing), 0.0f };
-            const RE::NiPoint3 eye = *chest + right * shot->right + ahead * shot->forward + RE::NiPoint3{ 0.0f, 0.0f, shot->up };
-            PlaceCamera(camera, eye, facing + shot->round * RADIANS, shot->down * RADIANS);
+            const float        orbit = BenchOrbit();
+            const RE::NiPoint3 away  = right * shot->right + ahead * shot->forward;
+            const float        c     = std::cos(orbit);
+            const float        s     = std::sin(orbit);
+            const RE::NiPoint3 eye   = *chest + RE::NiPoint3{ away.x * c + away.y * s, away.y * c - away.x * s, shot->up };
+            PlaceCamera(camera, eye, facing + shot->round * RADIANS + orbit, shot->down * RADIANS);
 
             // slid horizontally or vertically by the frame shifts, as framed views are. the shifts are in half the screen's height, so
             // it's that much of the view's height where the chest is
@@ -722,8 +751,8 @@ namespace
             return perShift;
         }
 
-        // anticlockwise round the chest from above
-        const float angle = (view.desk ? 25.0f : 45.0f) * RE::NI_PI / 180.0f;
+        // anticlockwise round the chest from above, less the orbit
+        const float angle = (view.desk ? 25.0f : 45.0f) * RE::NI_PI / 180.0f - BenchOrbit();
         RE::NiMatrix3 turn;
         turn.entry[0][0] = std::cos(angle);
         turn.entry[0][1] = -std::sin(angle);
@@ -1141,6 +1170,8 @@ void MenuCamera::Start(std::string_view menuName)
     // the furniture and free cameras aren't the player's own, so switching either to third person would break it. a crafting menu keeps the
     // furniture camera, with FUCK over it (furnitureBase)
     const bool crafting = Settings::IsCraftingMenu(menuName);
+    auto*      workbench = crafting ? GetWorkbench(player) : nullptr;
+    atSmelter            = workbench && workbench->HasKeywordString("CraftingSmelter");
     const bool atFurnitureCamera = camera->currentState->id == RE::CameraState::kFurniture;
     const bool ownCamera = camera->IsInFreeCameraMode() || (atFurnitureCamera && !crafting);
     // nor while a script holds the view, as in a scene
@@ -1450,8 +1481,9 @@ void MenuCamera::Start(std::string_view menuName)
 
     // an animation can kneel the player at a chest, settle them into a seat or bed, or stand them up from petting a dog as the menu opens,
     // so the framing follows on foot too. framed from the chest up, it follows drawing a weapon or crouching, as idle sway doesn't change
-    // the upper body's measure. not riding or on the move, whose views FUCK places from behind, nor at a bench, framed by its own view
-    if (looting || seated || upperBody || (!riding && !moving && !bench)) {
+    // the upper body's measure. not riding or on the move, whose views FUCK places from behind, nor at a crafting station but a desk,
+    // framed by its own view, where the work's animation (shovelling at a smelter) would have the camera bob along with it
+    if (upperBody || (!crafting && (looting || seated || (!riding && !moving)))) {
         options.flags |= FUCK::CameraSessionFlags::kFollowPose;
     }
 
