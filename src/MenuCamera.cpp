@@ -1557,6 +1557,15 @@ void MenuCamera::Update(float interval)
         return;
     }
 
+    // once a frame, as the menu switched over from (inventory to magic) can still be advancing with the one switched to, each running
+    // this, which doubled the camera's moves. a second call that soon after the first is the same frame
+    constexpr auto SAME_FRAME = std::chrono::microseconds(500);
+    const auto     now        = std::chrono::steady_clock::now();
+    if (now - lastUpdate < SAME_FRAME) {
+        return;
+    }
+    lastUpdate = now;
+
     if (FollowApparelPreview(interval)) {
         return;
     }

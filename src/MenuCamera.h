@@ -70,6 +70,8 @@ private:
     bool  upperBodyFramed   = false;  // what the session's framing takes in now
     int   tutorialFrames    = 0;
 
+    std::chrono::steady_clock::time_point lastUpdate;  // so it runs once a frame (Update)
+
     std::vector<RE::NiPointer<RE::NiAVObject>> hiddenParts;  // and the parts of them hidden here, to show again
 
     // the menu shown in, and the player shown in a merchant's place while Apparel Preview has something on them
