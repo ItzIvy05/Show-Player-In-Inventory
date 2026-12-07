@@ -29,6 +29,7 @@ namespace
         { "bShowCrafting",     &Settings::Values::showCrafting },
         { "bShowInCombat",     &Settings::Values::showInCombat },
         { "bTurnOnStop",       &Settings::Values::turnOnStop },
+        { "bPreviewSpell",     &Settings::Values::previewSpell },
         { "fItemCardX",        &Settings::Values::itemCardX },
         { "fItemCardY",        &Settings::Values::itemCardY },
         { "fItemCardScale",    &Settings::Values::itemCardScale },

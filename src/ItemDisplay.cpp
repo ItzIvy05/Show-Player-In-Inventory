@@ -911,6 +911,11 @@ namespace ItemDisplay
         return itemLayout == Layout::kStock ? Settings::values.autoAdjust : Settings::values.autoAdjustOwn;
     }
 
+    bool IsAutoAdjusted()
+    {
+        return IsAutoAdjust();
+    }
+
     void UpdateBook()
     {
         auto* ini       = RE::INISettingCollection::GetSingleton();

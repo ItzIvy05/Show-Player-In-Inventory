@@ -403,6 +403,7 @@ namespace
             if (skyrimSouls) {
                 Checkbox("$SPII_TurnOnStop"_T, values.turnOnStop, "$SPII_TurnOnStopTT"_T);
             }
+            Checkbox("$SPII_PreviewSpell"_T, values.previewSpell, "$SPII_PreviewSpellTT"_T);
             EndSection();
             if (menus) {
                 EventProcessor::GetSingleton()->ApplyLiveSettings();

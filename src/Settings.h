@@ -31,6 +31,7 @@ namespace Settings
         bool showCrafting      = true;
         bool showInCombat      = true;  // in any of them while in combat
         bool turnOnStop        = true;
+        bool previewSpell      = true;  // in the magic menu, the hovered spell held in the character's hand
 
         // the item card, 3D item preview, and open 3D book, in the movie's pixels (positive right and up) and as a scale, 0 and 1 leaving them as they are
         float itemCardX        = 0.0f;

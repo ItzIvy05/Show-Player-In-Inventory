@@ -4,6 +4,7 @@
 #include "ItemDisplay.h"
 #include "MenuPose.h"
 #include "SettingsUI.h"
+#include "SpellHand.h"
 
 // windows.h macro
 #undef GetObject
@@ -156,6 +157,35 @@ namespace
     bool  readingBook = false;
     float bookPan     = 0.0f;
 
+    // the magic menu's spell preview, framed further right
+    bool spellFramed = false;
+
+    // 16:9 and narrower, where the spell held up has little room beside the list, so it's framed looser, and with Auto-Adjustment the
+    // menu's own 3D spell, over the player, is hidden. a theme Auto-Adjustment's off for may have moved it out of the way already
+    constexpr float NARROW_ASPECT = 2.0f;  // between 16:9 and 21:9
+    bool            spellPreviewHidden = false;
+
+    bool IsNarrow()
+    {
+        const ImVec2 display = FUCK::GetDisplaySize();
+        return display.y > 0.0f && display.x / display.y < NARROW_ASPECT;
+    }
+
+    void HideSpellPreview(bool hide)
+    {
+        if (hide != spellPreviewHidden) {
+            spellPreviewHidden = hide;
+            FUCK::SetItemDisplayHidden(hide, false);
+        }
+    }
+
+    // a weapon or spell out, drawing or putting away. equipping in a menu can put it away and draw it again, so a change only counts
+    // once it's held for a moment (MenuCamera::Update)
+    bool IsReadiedNow()
+    {
+        return RE::PlayerCharacter::GetSingleton()->AsActorState()->GetWeaponState() != RE::WEAPON_STATE::kSheathed;
+    }
+
     // how far right or left the player is moved from the default framing
     float GetFrameShift()
     {
@@ -204,7 +234,23 @@ namespace
             const float book    = std::max(x, std::min(base + Settings::values.frameShift + BOOK_FRAME_SHIFT, aspect - BOOK_EDGE_ROOM));
             x += (book - x) * reading;
         }
-        return { x / aspect, MIDDLE_Y + Settings::values.frameShiftY, HALF_HEIGHT * FovZoom() };
+
+        // the spell preview, further right, with the hand held up on the list's side. narrow, less far over, smaller and a little higher,
+        // as the camera pans down and out, so a raised hand or a head turned away isn't cut off. FUCK eases over as it changes
+        constexpr float SPELL_FRAME_SHIFT        = 0.45f;
+        constexpr float SPELL_NARROW_FRAME_SHIFT = 0.25f;
+        constexpr float SPELL_NARROW_RISE        = 0.12f;  // in half the screen's height
+        constexpr float SPELL_NARROW_SCALE       = 0.75f;
+        float           y                        = MIDDLE_Y + Settings::values.frameShiftY;
+        float           half                     = HALF_HEIGHT * FovZoom();
+        if (spellFramed && IsNarrow()) {
+            x += SPELL_NARROW_FRAME_SHIFT;
+            y += SPELL_NARROW_RISE;
+            half *= SPELL_NARROW_SCALE;
+        } else if (spellFramed) {
+            x += SPELL_FRAME_SHIFT;
+        }
+        return { x / aspect, y, half };
     }
 
     bool IsCursorOverList()
@@ -1391,7 +1437,12 @@ void MenuCamera::Start(std::string_view menuName)
     const bool onDragon = riddenRace && riddenRace->data.flags.any(RE::RACE_DATA::Flag::kFlies);
     upperBodyForced  = shownMerchant || (gift && shownFollower) || (bench && bench->desk);
     upperBodyAllowed = !onDragon && !previewShowsPlayer && !crafting;
-    const bool upperBody = upperBodyForced || (Settings::values.upperBody && upperBodyAllowed);
+    spellView        = Settings::values.previewSpell && menuName == RE::MagicMenu::MENU_NAME;
+    handsReadied     = IsReadiedNow();
+    readiedChangeFor = 0.0f;
+    // opened straight into, framed for it at once
+    spellFramed      = spellView && upperBodyAllowed && !handsReadied;
+    const bool upperBody = upperBodyForced || ((Settings::values.upperBody || spellView) && upperBodyAllowed);
     upperBodyFramed  = upperBody;
     if (upperBody) {
         options.flags |= FUCK::CameraSessionFlags::kFrameUpperBody;
@@ -1497,6 +1548,8 @@ void MenuCamera::Stop()
     SetFrozen(false);
 
     // FUCK's camera comes off first, then everything Start changed goes back
+    SpellHand::Clear(this);
+    HideSpellPreview(false);
     FUCK::EndCameraSession(this);
     RemoveShade();
     ShowPlayer();
@@ -1565,6 +1618,21 @@ void MenuCamera::Update(float interval)
         return;
     }
     lastUpdate = now;
+
+    // shownMenu stays the inventory when it switches over to magic, as the two share a view
+    constexpr float READIED_SETTLE = 0.5f;  // seconds
+    readiedChangeFor = IsReadiedNow() == handsReadied ? 0.0f : readiedChangeFor + interval;
+    if (readiedChangeFor >= READIED_SETTLE) {
+        handsReadied     = !handsReadied;
+        readiedChangeFor = 0.0f;
+    }
+
+    // and not under Fitting Room's outfit editor, which shows the player in what they'd wear
+    const bool spells = Settings::values.previewSpell && RE::UI::GetSingleton()->IsMenuOpen(RE::MagicMenu::MENU_NAME) &&
+                        !EventProcessor::GetSingleton()->IsFittingRoomOpen();
+    SpellHand::Update(this, spells, handsReadied, interval);
+    ApplySpellView(spells);
+    HideSpellPreview(spells && IsNarrow() && ItemDisplay::IsAutoAdjusted());
 
     if (FollowApparelPreview(interval)) {
         return;
@@ -1889,10 +1957,42 @@ void MenuCamera::ApplyUpperBody()
     if (!HasCamera()) {
         return;
     }
-    const bool upper = upperBodyForced || (Settings::values.upperBody && upperBodyAllowed);
+    const bool upper = upperBodyForced || ((Settings::values.upperBody || spellView) && upperBodyAllowed);
     if (upper != upperBodyFramed) {
         FUCK::SetCameraUpperBody(this, upper);
         upperBodyFramed = upper;
+    }
+}
+
+// in the magic menu, framed from the waist up, and with hands down further right (GetFraming), so the spell held up is in view, as
+// SpellHand turns them a little towards it. readied, they're framed as they stand
+void MenuCamera::ApplySpellView(bool magic)
+{
+    // changed with SpellHand's turn and raised arms, which FUCK's pose-following then leaves be as they ease
+    const bool framed   = magic && upperBodyAllowed && !handsReadied;
+    const bool switched = magic != spellView;
+    const bool reframed = framed != spellFramed;
+    spellView           = magic;
+    spellFramed         = framed;
+    if (!switched && !reframed) {
+        ApplyUpperBody();
+        return;
+    }
+
+    // the spell's framing is its own, so going in or out of it (the inventory and magic menus switched, Fitting Room over the magic menu,
+    // a weapon drawn or put away in it) frames afresh, eased over from where it is, without the moves made for the last, and a menu
+    // switched to turns the subject back to face the camera, which the spell's turn is from
+    ApplyFraming();
+    FUCK::CameraOffsets offsets;
+    if (HasCamera() && !benchPlaced && FUCK::GetCameraOffsets(this, offsets)) {
+        offsets.translate = {};
+        offsets.orbit     = 0.0f;
+        offsets.pitch     = 0.0f;
+        offsets.roll      = 0.0f;
+        FUCK::SetCameraOffsets(this, offsets);
+    }
+    if (switched) {
+        FUCK::FaceCameraSubject(this);
     }
 }
 
