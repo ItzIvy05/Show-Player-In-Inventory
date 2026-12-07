@@ -1588,7 +1588,7 @@ void MenuCamera::Update(float interval)
     // FUCK-RACE's cap, so one long frame can't skip the idle ahead
     interval = std::min(interval, 0.1f);
 
-    // a book opened or put away eases the framing over for it, framed afresh each step as FUCK takes a new area at once
+    // a book opened or put away eases the framing over for it, framed afresh each step
     constexpr float BOOK_PAN_TIME = 0.4f;  // seconds
     if (const float to = readingBook ? 1.0f : 0.0f; bookPan != to) {
         bookPan = to > bookPan ? std::min(bookPan + interval / BOOK_PAN_TIME, to) : std::max(bookPan - interval / BOOK_PAN_TIME, to);
