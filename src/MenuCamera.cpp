@@ -158,12 +158,19 @@ namespace
     float bookPan     = 0.0f;
 
     // the magic menu's spell preview, framed further right
-    bool spellFramed  = false;
+    bool spellFramed = false;
     bool spellReadied = false;  // and with hands readied, framed as they stand, a touch further out on a narrow screen
+
+    // Remember Camera: this session's camera is kept for the next. the spell preview's view is its own, so the view it took over from is
+    // kept aside as it does (ApplySpellView), to ease back to as it ends, and put back before the session ends in it, so that's the one
+    // remembered rather than the spell's. its facing only with Remember Facing
+    bool                            remembering       = false;
+    bool                            rememberingFacing = false;
+    std::optional<FUCK::CameraView> keptView;
 
     // 16:9 and narrower, where the spell held up has little room beside the list, so it's framed looser, and with Auto-Adjustment the
     // menu's own 3D spell, over the player, is hidden. a theme Auto-Adjustment's off for may have moved it out of the way already
-    constexpr float NARROW_ASPECT      = 2.0f;  // between 16:9 and 21:9
+    constexpr float NARROW_ASPECT = 2.0f;  // between 16:9 and 21:9
     bool            spellPreviewHidden = false;
 
     bool IsNarrow()
@@ -172,12 +179,16 @@ namespace
         return display.y > 0.0f && display.x / display.y < NARROW_ASPECT;
     }
 
-    void HideSpellPreview(bool hide)
+    // by the settings, with the menus closed too, as the magic menu loads the spell hovered as it's made, before it's open to hide it
+    // then. hidden in the magic menu alone, so whatever's open meanwhile. not under Fitting Room's outfit editor, where the spell isn't
+    // held up, nor in a magic menu nobody's shown in (in combat, seated), where it's back with the next spell hovered
+    bool HidesSpellPreview()
     {
-        if (hide != spellPreviewHidden) {
-            spellPreviewHidden = hide;
-            MenuCamera::GetSingleton()->ApplyItemHiding();
-        }
+        const auto& values = Settings::values;
+        auto*       ui     = RE::UI::GetSingleton();
+        const bool  shown  = !ui || !ui->IsMenuOpen(RE::MagicMenu::MENU_NAME) || MenuCamera::GetSingleton()->IsActive();
+        return values.enabled && values.previewSpell && values.showMagic && shown && IsNarrow() && ItemDisplay::AutoAdjustSetting() &&
+               !EventProcessor::GetSingleton()->IsFittingRoomOpen();
     }
 
     // a weapon or spell out, drawing or putting away. equipping in a menu can put it away and draw it again, so a change only counts
@@ -1467,6 +1478,21 @@ void MenuCamera::Start(std::string_view menuName)
         options.flags |= FUCK::CameraSessionFlags::kNoTurning;
     }
 
+    // opens where the camera was left last time, otherwise from the default framing. not on the move, as that view is from behind and the
+    // remembered one is from the front, nor with anyone else shown, in containers, on a horse, seated, or in a conversation, as a
+    // remembered angle wouldn't suit the spot, nor for Apparel Preview, which frames the whole body
+    remembering = Settings::values.rememberCamera && !moving && !mounted && !seated && !talking && !shownOther && !previewShowsPlayer &&
+                  !crafting && !container;
+    // and how they were turned, which wins over turning them to face the camera. not holding someone, who'd be seen catching up
+    rememberingFacing = remembering && Settings::values.rememberFacing && !holding;
+    keptView.reset();
+    if (remembering) {
+        options.flags |= FUCK::CameraSessionFlags::kRememberCamera;
+    }
+    if (rememberingFacing) {
+        options.flags |= FUCK::CameraSessionFlags::kRememberFacing;
+    }
+
     // the obstruction hiding goes by the same part of the body. not on a dragon, whose framing already shows the rider with some of it.
     // a merchant always, as across a counter they're seen from the chest up, and whoever's given a gift, face to face in a conversation,
     // and a desk's alchemy lab or enchanter. never the player shown
@@ -1525,6 +1551,14 @@ void MenuCamera::Start(std::string_view menuName)
     ApplyAnimation();
     ItemDisplay::UpdateBook();
 
+    // opened straight into the spell preview over a remembered view, which it takes over from as a switch to it would, the subject
+    // turned at once rather than seen turning
+    if (remembering && spellView) {
+        spellView = false;
+        ApplySpellView(true);
+        FUCK::SetCameraSubjectYaw(this, 0.0f, false);
+    }
+
     // defer the tutorial until the initial framing updates finish
     tutorialPending = !Settings::values.tutorialSeen;
     tutorialFrames = 0;
@@ -1577,6 +1611,14 @@ void MenuCamera::Stop()
         return;
     }
 
+    // the view the spell preview took over from, put back at once so it's the one remembered
+    if (keptView && HasCamera()) {
+        FUCK::SetCameraView(this, *keptView, false);
+    }
+    keptView.reset();
+    remembering       = false;
+    rememberingFacing = false;
+
     active = false;
     MenuPose::End();
     tutorialPending = false;
@@ -1588,7 +1630,6 @@ void MenuCamera::Stop()
 
     // FUCK's camera comes off first, then everything Start changed goes back
     SpellHand::Clear(this);
-    HideSpellPreview(false);
     FUCK::EndCameraSession(this);
     RemoveShade();
     ShowPlayer();
@@ -1671,7 +1712,7 @@ void MenuCamera::Update(float interval)
                         !EventProcessor::GetSingleton()->IsFittingRoomOpen();
     SpellHand::Update(this, spells, handsReadied, interval);
     ApplySpellView(spells);
-    HideSpellPreview(spells && IsNarrow() && ItemDisplay::IsAutoAdjusted());
+    UpdateSpellHiding();
 
     if (FollowApparelPreview(interval)) {
         return;
@@ -1817,7 +1858,7 @@ bool MenuCamera::FollowApparelPreview(float interval)
 }
 
 // the card and 3D item as the settings hide them in each menu, both while Apparel Preview has a piece on the player, if that's set, and the
-// 3D spell while it's hidden for the spell preview
+// magic menu's 3D spell where the spell preview hides it
 void MenuCamera::ApplyItemHiding()
 {
     using FUCK::ItemMenus;
@@ -1837,10 +1878,20 @@ void MenuCamera::ApplyItemHiding()
         preview |= ItemMenus::kItems;
         card    |= ItemMenus::kItems;
     }
+    spellPreviewHidden = HidesSpellPreview();
     if (spellPreviewHidden) {
         preview |= ItemMenus::kMagic;
     }
     FUCK::SetItemDisplayHidden(preview, card);
+}
+
+// the 3D spell's hiding again as what it goes by changes, the screen's shape and Fitting Room included, from the camera's updates and the
+// settings panel
+void MenuCamera::UpdateSpellHiding()
+{
+    if (HidesSpellPreview() != spellPreviewHidden) {
+        ApplyItemHiding();
+    }
 }
 
 // shows someone else in the same menu: everything goes back, then is set up again, staying in third person between. the first-person cache
@@ -2038,9 +2089,26 @@ void MenuCamera::ApplySpellView(bool magic)
         return;
     }
 
+    // with Remember Camera, the view going into the spell preview is kept aside first, and going out it's eased back to, into the
+    // framing as the settings have it now, the subject turned back as they were with Remember Facing, else to face the camera
+    if (FUCK::CameraView kept; switched && magic && remembering && FUCK::GetCameraView(this, kept)) {
+        kept.hasFacing = kept.hasFacing && rememberingFacing;
+        keptView       = kept;
+    }
+    if (switched && !magic && keptView) {
+        FUCK::SetCameraView(this, *keptView);
+        if (!keptView->hasFacing) {
+            FUCK::SetCameraSubjectYaw(this, 0.0f);
+        }
+        keptView.reset();
+        ApplyFraming();
+        return;
+    }
+
     // the spell's framing is its own, so going in or out of it (the inventory and magic menus switched, Fitting Room over the magic menu,
     // a weapon drawn or put away in it) frames afresh, eased over from where it is, without the moves made for the last, and a menu
-    // switched to turns the subject back to face the camera, which the spell's turn is from
+    // switched to turns the subject back to face the camera, which the spell's turn is from. where the camera's going, without the
+    // moves, rather than where it is
     ApplyFraming();
     FUCK::CameraOffsets offsets;
     if (HasCamera() && !benchPlaced && FUCK::GetCameraOffsets(this, offsets)) {
@@ -2051,7 +2119,7 @@ void MenuCamera::ApplySpellView(bool magic)
         FUCK::SetCameraOffsets(this, offsets);
     }
     if (switched) {
-        FUCK::FaceCameraSubject(this);
+        FUCK::SetCameraSubjectYaw(this, 0.0f);
     }
 }
 

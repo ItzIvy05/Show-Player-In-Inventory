@@ -12,6 +12,8 @@ namespace Settings
         bool animateCharacter  = true;
         bool separatePose      = false;  // a graph of their own in menus, so the world one carries on after (see MenuPose)
         bool turnCharacter     = false;
+        bool rememberCamera    = false;  // the inventory and magic menus open on the camera as last left
+        bool rememberFacing    = false;  // and with the character turned as they were
         bool hideObstructions  = true;
         bool sneakVignette     = true;
         bool upperBody         = false;

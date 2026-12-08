@@ -381,6 +381,9 @@ namespace
             }
             FUCK::EndTabBar();
         }
+
+        // Preview Spells, Show in Magic and Auto-Adjustment decide the 3D spell's hiding with the menus closed
+        MenuCamera::GetSingleton()->UpdateSpellHiding();
     }
 
    // which menus show someone, taking effect in the one that's open too, and the camera's speeds
@@ -502,19 +505,23 @@ namespace
             }
             FUCK::SetTooltip("$SPII_ResetDefaultsTT"_T);
 
-            // the Adjust section's own settings back to their defaults, leaving any move made with the camera controls
+            // the Adjust section's own settings back to their defaults, and the camera with them: the moves made in a menu open now, and
+            // the view Remember Camera kept, which can't be seen from here, so it's offered while Remember Camera's on
             const Settings::Values defaults;
             const bool adjusted = values.startFov != defaults.startFov || values.frameShift != defaults.frameShift ||
                                   values.frameShiftY != defaults.frameShiftY || values.tilt != defaults.tilt;
-            FUCK::BeginDisabled(!adjusted);
+            const bool moved    = camera->HasCamera() && FUCK::IsCameraModified(camera);
+            FUCK::BeginDisabled(!adjusted && !moved && !values.rememberCamera);
             if (FUCK::Button("$SPII_ResetCamera"_T)) {
                 values.startFov    = defaults.startFov;
                 values.frameShift  = defaults.frameShift;
                 values.frameShiftY = defaults.frameShiftY;
                 values.tilt        = defaults.tilt;
                 Settings::Save();
+                FUCK::ForgetRememberedCamera();
                 camera->ApplyFraming();
                 camera->ApplyStartView();
+                camera->ResetCamera();
             }
             FUCK::EndDisabled();
             FUCK::SetTooltip("$SPII_ResetCameraTT"_T);
@@ -526,6 +533,12 @@ namespace
                 camera->ApplyUpperBody();
             }
             Checkbox("$SPII_TurnCharacter"_T,  values.turnCharacter,  "$SPII_TurnCharacterTT"_T);
+            Checkbox("$SPII_RememberCamera"_T, values.rememberCamera, "$SPII_RememberCameraTT"_T);
+            FUCK::Indent();
+            FUCK::BeginDisabled(!values.rememberCamera);
+            Checkbox("$SPII_RememberFacing"_T, values.rememberFacing, "$SPII_RememberFacingTT"_T);
+            FUCK::EndDisabled();
+            FUCK::Unindent();
             Checkbox("$SPII_CameraControls"_T, values.cameraControls, "$SPII_CameraControlsTT"_T);
             EndSection();
 

@@ -23,6 +23,7 @@ public:
     void        ApplyStartView();
     void        ApplyAnimation();
     void        ApplyItemHiding();
+    void        UpdateSpellHiding();
     void        OnPerspectiveUpdate(bool firstPerson);
     void        SetCacheFrozen(bool frozen);
     

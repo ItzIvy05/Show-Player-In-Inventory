@@ -12,6 +12,8 @@ namespace
         { "bAnimateCharacter", &Settings::Values::animateCharacter },
         { "bSeparatePose",     &Settings::Values::separatePose },
         { "bTurnCharacter",    &Settings::Values::turnCharacter },
+        { "bRememberCamera",   &Settings::Values::rememberCamera },
+        { "bRememberFacing",   &Settings::Values::rememberFacing },
         { "bHideObstructions", &Settings::Values::hideObstructions },
         { "bSneakVignette",    &Settings::Values::sneakVignette },
         { "bUpperBody",        &Settings::Values::upperBody },

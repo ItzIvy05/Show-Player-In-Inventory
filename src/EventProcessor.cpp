@@ -135,6 +135,7 @@ void EventProcessor::StopAfter(std::uint32_t generation, int frames)
 
         MenuCamera::GetSingleton()->Stop();
         MenuCamera::GetSingleton()->SetCacheFrozen(tweenOpen);
+        MenuCamera::GetSingleton()->UpdateSpellHiding();
     });
 }
 
@@ -151,4 +152,7 @@ void EventProcessor::ApplyLiveSettings()
         MenuCamera::GetSingleton()->Stop();
         RestoreVanillaMenuBlur();
     }
+
+    // the 3D spell back where nobody's shown after all
+    MenuCamera::GetSingleton()->UpdateSpellHiding();
 }
