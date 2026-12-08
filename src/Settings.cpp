@@ -54,7 +54,6 @@ namespace
         { "fCardSpotX",        &Settings::Values::cardSpotX },
         { "fCardSpotTop",      &Settings::Values::cardSpotTop },
         { "fCardSpotWidth",    &Settings::Values::cardSpotWidth },
-        { "fBottomLimit",      &Settings::Values::bottomLimit },
         { "iVersion",          &Settings::Values::version },
     } };
 
@@ -69,7 +68,7 @@ namespace Settings
 {
     void SetDefaults()
     {
-        // the tutorial has been seen either way, and the version, the item menus' spots and the bench's requirements stay
+        // the tutorial has been seen either way, and the version and the item menus' spots stay
         const Values kept = values;
         values = {};
         values.version        = VERSION;
@@ -78,7 +77,6 @@ namespace Settings
         values.cardSpotX      = kept.cardSpotX;
         values.cardSpotTop    = kept.cardSpotTop;
         values.cardSpotWidth  = kept.cardSpotWidth;
-        values.bottomLimit    = kept.bottomLimit;
     }
 
     // settings from an older version are cleared
