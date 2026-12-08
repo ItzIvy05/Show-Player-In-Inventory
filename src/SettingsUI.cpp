@@ -266,6 +266,28 @@ namespace
         FUCK::SetTooltip("$SPII_StartFovTT"_T);
     }
 
+    // a group of sliders' node, open to start with, with a button at the end of its line putting them back, only there once they're
+    // moved, and greyed where they'd do nothing. the node keeps room for the button as wide as it was last drawn, and runs the whole
+    // line without it
+    bool SliderGroup(const char* label, bool active, bool set, bool& reset)
+    {
+        static float buttonWidth = FUCK::GetFrameHeight();  // till it's drawn
+
+        reset = false;
+        const bool open = FUCK::TreeNodeWithTrailing(label, set ? buttonWidth : 0.0f, ImGuiTreeNodeFlags_DefaultOpen);
+        if (set) {
+            FUCK::SameLine();
+            FUCK::PushID(label);
+            FUCK::BeginDisabled(!active);
+            reset = FUCK::SmallButton(ICON_FA_ROTATE_LEFT);
+            FUCK::EndDisabled();
+            FUCK::PopID();
+            buttonWidth = FUCK::GetItemRectSize().x;
+            FUCK::SetTooltip("$SPII_ResetSlidersTT"_T);
+        }
+        return open;
+    }
+
     // live in any item menu (or book menu) open underneath. whole numbers: the position dragged in the movie's pixels, over a whole
     // screen either way, and the size as a percentage, from 1
     bool ItemSliders(const char* id, float& x, float& y, float& scale, const char* help)
@@ -516,23 +538,61 @@ namespace
                 Checkbox("$SPII_HideItemPreview"_T, values.hideItemPreview, "$SPII_HideItemPreviewTT"_T)) {
                 camera->ApplyItemHiding();
             }
+            // the sliders nudge each from where Auto-Adjustment places it, so they're greyed without it, as they are for what's hidden
+            const auto isSet = [](float x, float y, float scale) { return x != 0.0f || y != 0.0f || scale != 1.0f; };
+            bool       reset = false;
+
             if (Checkbox("$SPII_AutoAdjustBook"_T, values.autoAdjustBook, "$SPII_AutoAdjustBookTT"_T)) {
                 ItemDisplay::UpdateBook();
             }
-            if (!values.autoAdjustBook && FUCK::TreeNode("$SPII_BookModel"_T)) {
+            const bool book     = values.autoAdjustBook;
+            const bool bookOpen = SliderGroup("$SPII_BookModel"_T, book, isSet(values.bookX, values.bookY, values.bookScale), reset);
+            if (reset) {
+                values.bookX     = 0.0f;
+                values.bookY     = 0.0f;
+                values.bookScale = 1.0f;
+                Settings::Save();
+                ItemDisplay::UpdateBook();
+            }
+            if (bookOpen) {
+                FUCK::BeginDisabled(!book);
                 if (ItemSliders("BookModel", values.bookX, values.bookY, values.bookScale, "$SPII_BookModelTT"_T)) {
                     ItemDisplay::UpdateBook();
                 }
+                FUCK::EndDisabled();
                 FUCK::TreePop();
             }
+
             Checkbox("$SPII_AutoAdjust"_T, ItemDisplay::AutoAdjustSetting(), "$SPII_AutoAdjustTT"_T);
-            // only with Auto-Adjustment off, as it sets these while it places them, and not for what's hidden
-            const bool manual = !ItemDisplay::AutoAdjustSetting();
-            if (manual && !values.hideItemPreview && FUCK::TreeNode("$SPII_ItemPreview"_T)) {
+            const bool fitted      = ItemDisplay::AutoAdjustSetting();
+            const bool preview     = fitted && !values.hideItemPreview;
+            const bool previewOpen = SliderGroup("$SPII_ItemPreview"_T, preview,
+                isSet(values.itemPreviewX, values.itemPreviewY, values.itemPreviewScale), reset);
+            if (reset) {
+                values.itemPreviewX     = 0.0f;
+                values.itemPreviewY     = 0.0f;
+                values.itemPreviewScale = 1.0f;
+                Settings::Save();
+            }
+            if (previewOpen) {
+                FUCK::BeginDisabled(!preview);
                 ItemSliders("ItemPreview", values.itemPreviewX, values.itemPreviewY, values.itemPreviewScale, "$SPII_ItemPreviewTT"_T);
+                FUCK::EndDisabled();
                 FUCK::TreePop();
             }
-            if (manual && !values.hideItemCard && FUCK::TreeNode("$SPII_ItemCard"_T)) {
+
+            const bool card     = fitted && !values.hideItemCard;
+            const bool cardOpen = SliderGroup("$SPII_ItemCard"_T, card,
+                isSet(values.itemCardX, values.itemCardY, values.itemCardScale) || values.benchLabelX != 0.0f, reset);
+            if (reset) {
+                values.itemCardX     = 0.0f;
+                values.itemCardY     = 0.0f;
+                values.itemCardScale = 1.0f;
+                values.benchLabelX   = 0.0f;
+                Settings::Save();
+            }
+            if (cardOpen) {
+                FUCK::BeginDisabled(!card);
                 ItemSliders("ItemCard", values.itemCardX, values.itemCardY, values.itemCardScale, "$SPII_ItemCardTT"_T);
                 FUCK::Separator();
                 const ImVec2 screen = FUCK::GetDisplaySize();
@@ -541,6 +601,7 @@ namespace
                     Settings::Save();
                 }
                 FUCK::SetTooltip("$SPII_BenchLabelXTT"_T);
+                FUCK::EndDisabled();
                 FUCK::TreePop();
             }
             EndSection();
