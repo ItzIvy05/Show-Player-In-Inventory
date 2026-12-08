@@ -534,11 +534,28 @@ namespace
             if (apparelPreview && Settings::CanHideApparelPreviewItems()) {
                 Checkbox("$SPII_HideApparelPreviewItems"_T, values.hideAppPrevItems, "$SPII_HideApparelPreviewItemsTT"_T);
             }
-            if (Checkbox("$SPII_HideItemCard"_T, values.hideItemCard, "$SPII_HideItemCardTT"_T) |
-                Checkbox("$SPII_HideItemPreview"_T, values.hideItemPreview, "$SPII_HideItemPreviewTT"_T)) {
-                camera->ApplyItemHiding();
+            // the card and 3D item hidden in each menu, a row for each
+            {
+                bool* const       settings[]{ &values.hidePreviewItems, &values.hideCardItems, &values.hidePreviewMagic, &values.hideCardMagic,
+                    &values.hidePreviewCrafting, &values.hideCardCrafting };
+                bool              hidden[std::size(settings)];
+                const char* const columns[]{ "$SPII_HideItemPreview"_T, "$SPII_HideItemCard"_T };
+                const char* const rows[]{ "$SPII_HideInItems"_T, "$SPII_ShowMagic"_T, "$SPII_ShowCrafting"_T };
+                const char* const tooltips[]{ "$SPII_HideItemPreviewTT"_T, "$SPII_HideItemCardTT"_T };
+                for (std::size_t i = 0; i < std::size(settings); ++i) {
+                    hidden[i] = *settings[i];
+                }
+
+                if (FUCK::CheckboxGrid("HideItems", "$SPII_HideItems"_T, columns, rows, hidden, tooltips)) {
+                    for (std::size_t i = 0; i < std::size(settings); ++i) {
+                        *settings[i] = hidden[i];
+                    }
+                    Settings::Save();
+                    camera->ApplyItemHiding();
+                }
             }
-            // the sliders nudge each from where Auto-Adjustment places it, so they're greyed without it, as they are for what's hidden
+
+            // the sliders nudge each from where Auto-Adjustment places it, so they're greyed without it, or where it's hidden everywhere
             const auto isSet = [](float x, float y, float scale) { return x != 0.0f || y != 0.0f || scale != 1.0f; };
             bool       reset = false;
 
@@ -565,7 +582,7 @@ namespace
 
             Checkbox("$SPII_AutoAdjust"_T, ItemDisplay::AutoAdjustSetting(), "$SPII_AutoAdjustTT"_T);
             const bool fitted      = ItemDisplay::AutoAdjustSetting();
-            const bool preview     = fitted && !values.hideItemPreview;
+            const bool preview     = fitted && !(values.hidePreviewItems && values.hidePreviewMagic && values.hidePreviewCrafting);
             const bool previewOpen = SliderGroup("$SPII_ItemPreview"_T, preview,
                 isSet(values.itemPreviewX, values.itemPreviewY, values.itemPreviewScale), reset);
             if (reset) {
@@ -581,7 +598,7 @@ namespace
                 FUCK::TreePop();
             }
 
-            const bool card     = fitted && !values.hideItemCard;
+            const bool card     = fitted && !(values.hideCardItems && values.hideCardMagic && values.hideCardCrafting);
             const bool cardOpen = SliderGroup("$SPII_ItemCard"_T, card,
                 isSet(values.itemCardX, values.itemCardY, values.itemCardScale) || values.benchLabelX != 0.0f, reset);
             if (reset) {

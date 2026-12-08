@@ -44,8 +44,12 @@ namespace
         { "bAutoAdjust",       &Settings::Values::autoAdjust },
         { "bAutoAdjustOwn",    &Settings::Values::autoAdjustOwn },
         { "bHideAppPrevItems", &Settings::Values::hideAppPrevItems },
-        { "bHideItemCard",     &Settings::Values::hideItemCard },
-        { "bHideItemPreview",  &Settings::Values::hideItemPreview },
+        { "bHideCardItems",    &Settings::Values::hideCardItems },
+        { "bHideCardMagic",    &Settings::Values::hideCardMagic },
+        { "bHideCardCrafting", &Settings::Values::hideCardCrafting },
+        { "bHide3DItems",      &Settings::Values::hidePreviewItems },
+        { "bHide3DMagic",      &Settings::Values::hidePreviewMagic },
+        { "bHide3DCrafting",   &Settings::Values::hidePreviewCrafting },
         { "fFrameShift",       &Settings::Values::frameShift },
         { "fFrameShiftY",      &Settings::Values::frameShiftY },
         { "fStartFov",         &Settings::Values::startFov },
@@ -79,11 +83,38 @@ namespace Settings
         values.cardSpotWidth  = kept.cardSpotWidth;
     }
 
+    // the card and 3D item hidden in every menu at once, from before each menu had its own
+    void LoadItemHiding()
+    {
+        bool found = false;
+        GetINI().Load([&found](CSimpleIniA& ini) {
+            found = ini.GetValue(SECTION, "bHideItemCard") || ini.GetValue(SECTION, "bHideItemPreview");
+        });
+        if (!found) {
+            return;
+        }
+
+        GetINI().Save([](CSimpleIniA& ini) {
+            const auto take = [&ini](const char* key, bool& items, bool& magic, bool& crafting) {
+                if (ini.GetBoolValue(SECTION, key, false)) {
+                    items    = true;
+                    magic    = true;
+                    crafting = true;
+                }
+                ini.Delete(SECTION, key);
+            };
+            take("bHideItemCard", values.hideCardItems, values.hideCardMagic, values.hideCardCrafting);
+            take("bHideItemPreview", values.hidePreviewItems, values.hidePreviewMagic, values.hidePreviewCrafting);
+        });
+        Save();
+    }
+
     // settings from an older version are cleared
     void Load()
     {
         GetINI().Load(FIELDS, values);
         if (values.version >= VERSION) {
+            LoadItemHiding();
             return;
         }
 

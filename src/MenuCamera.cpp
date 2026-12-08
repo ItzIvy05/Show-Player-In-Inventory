@@ -176,7 +176,7 @@ namespace
     {
         if (hide != spellPreviewHidden) {
             spellPreviewHidden = hide;
-            FUCK::SetItemDisplayHidden(hide, false);
+            MenuCamera::GetSingleton()->ApplyItemHiding();
         }
     }
 
@@ -657,7 +657,7 @@ namespace
         float nearest = REACH;
         const RE::NiPoint3 from = player->GetPosition();
         RE::TES::GetSingleton()->ForEachReferenceInRange(player, REACH, [&](auto&& a_ref) {
-            RE::TESObjectREFR* candidate = RefOf(a_ref);
+            RE::TESObjectREFR* candidate = RefOf(a_ref);  // typed, so the As below isn't called on a dependent type
             auto* base = candidate ? candidate->GetBaseObject() : nullptr;
             auto* furniture = base ? base->As<RE::TESFurniture>() : nullptr;
             if (furniture && furniture->HasKeywordString("DLC2StaffEnchanter")) {
@@ -1816,12 +1816,31 @@ bool MenuCamera::FollowApparelPreview(float interval)
     return false;
 }
 
-// the card and 3D item as the settings hide them, and both while Apparel Preview has a piece on the player, if that's set
+// the card and 3D item as the settings hide them in each menu, both while Apparel Preview has a piece on the player, if that's set, and the
+// 3D spell while it's hidden for the spell preview
 void MenuCamera::ApplyItemHiding()
 {
-    const auto& values  = Settings::values;
-    const bool  apparel = previewShowsPlayer && HideApparelPreviewItems();
-    FUCK::SetItemDisplayHidden(apparel || (values.enabled && values.hideItemPreview), apparel || (values.enabled && values.hideItemCard));
+    using FUCK::ItemMenus;
+    const auto& values = Settings::values;
+    const auto  menus  = [&values](bool items, bool magic, bool crafting) {
+        auto hidden = ItemMenus::kNone;
+        if (values.enabled) {
+            hidden |= items ? ItemMenus::kItems : ItemMenus::kNone;
+            hidden |= magic ? ItemMenus::kMagic : ItemMenus::kNone;
+            hidden |= crafting ? ItemMenus::kCrafting : ItemMenus::kNone;
+        }
+        return hidden;
+    };
+    auto preview = menus(values.hidePreviewItems, values.hidePreviewMagic, values.hidePreviewCrafting);
+    auto card    = menus(values.hideCardItems, values.hideCardMagic, values.hideCardCrafting);
+    if (previewShowsPlayer && HideApparelPreviewItems()) {
+        preview |= ItemMenus::kItems;
+        card    |= ItemMenus::kItems;
+    }
+    if (spellPreviewHidden) {
+        preview |= ItemMenus::kMagic;
+    }
+    FUCK::SetItemDisplayHidden(preview, card);
 }
 
 // shows someone else in the same menu: everything goes back, then is set up again, staying in third person between. the first-person cache
