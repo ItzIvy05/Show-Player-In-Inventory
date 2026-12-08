@@ -158,11 +158,12 @@ namespace
     float bookPan     = 0.0f;
 
     // the magic menu's spell preview, framed further right
-    bool spellFramed = false;
+    bool spellFramed  = false;
+    bool spellReadied = false;  // and with hands readied, framed as they stand, a touch further out on a narrow screen
 
     // 16:9 and narrower, where the spell held up has little room beside the list, so it's framed looser, and with Auto-Adjustment the
     // menu's own 3D spell, over the player, is hidden. a theme Auto-Adjustment's off for may have moved it out of the way already
-    constexpr float NARROW_ASPECT = 2.0f;  // between 16:9 and 21:9
+    constexpr float NARROW_ASPECT      = 2.0f;  // between 16:9 and 21:9
     bool            spellPreviewHidden = false;
 
     bool IsNarrow()
@@ -253,8 +254,9 @@ namespace
         // as the camera pans down and out, so a raised hand or a head turned away isn't cut off. FUCK eases over as it changes
         constexpr float SPELL_FRAME_SHIFT        = 0.15f;
         constexpr float SPELL_NARROW_FRAME_SHIFT = 0.25f;
-        constexpr float SPELL_NARROW_RISE        = 0.12f;  // in half the screen's height
+        constexpr float SPELL_NARROW_RISE        = 0.18f;  // in half the screen's height
         constexpr float SPELL_NARROW_SCALE       = 0.75f;
+        constexpr float SPELL_READIED_SCALE      = 0.92f;
         float           y                        = MIDDLE_Y + Settings::values.frameShiftY;
         float           half                     = HALF_HEIGHT * FovZoom();
         if (spellFramed && IsNarrow()) {
@@ -263,6 +265,8 @@ namespace
             half *= SPELL_NARROW_SCALE;
         } else if (spellFramed) {
             x += SPELL_FRAME_SHIFT;
+        } else if (spellReadied && IsNarrow()) {
+            half *= SPELL_READIED_SCALE;
         }
         return { x / aspect, y, half };
     }
@@ -599,13 +603,15 @@ namespace
     };
 
     // every bench view on a wide screen, turned this far further clockwise round the player's chest from above, a smelter's this much
-    // less
-    constexpr float BENCH_ORBIT        = 5.0f * RE::NI_PI / 180.0f;
-    constexpr float SMELTER_ORBIT_BACK = 17.0f * RE::NI_PI / 180.0f;
+    // less. a smelter's turned back a little at 16:9 too
+    constexpr float BENCH_ORBIT          =  5.0f * RE::NI_PI / 180.0f;
+    constexpr float SMELTER_ORBIT_BACK   = 17.0f * RE::NI_PI / 180.0f;
+    constexpr float SMELTER_ORBIT_NORMAL = -3.0f * RE::NI_PI / 180.0f;
 
     float BenchOrbit()
     {
-        return (BENCH_ORBIT - (atSmelter ? SMELTER_ORBIT_BACK : 0.0f)) * WideShare();
+        const float wide = WideShare();
+        return atSmelter ? SMELTER_ORBIT_NORMAL + (BENCH_ORBIT - SMELTER_ORBIT_BACK - SMELTER_ORBIT_NORMAL) * wide : BENCH_ORBIT * wide;
     }
 
     constexpr BenchShot WORKBENCH_SHOT  { 112.0f, -66.2f, 57.2f, -66.4f, 30.0f };  // also the anvil, and any bench without its own camera
@@ -629,11 +635,11 @@ namespace
 
     // how a workbench is shown. the grindstone, a freestanding alchemy lab or enchanter, and any other bench without its own camera get
     // a hand-set view (shot) with no framing. the rest start from their camera, turned 45 degrees anticlockwise around the player (25
-    // for an alchemy lab or enchanter on a desk, framed from the chest up), and ease into the framing near the list. on a wide screen,
-    // all then orbit by BenchOrbit
+    // for an alchemy lab or enchanter on a desk, framed from the chest up), and ease into the framing near the list. all then orbit
+    // by BenchOrbit
     struct BenchView
     {
-        RE::NiTransform game;  // the game's camera as the menu opened
+        RE::NiTransform game;    // the game's camera as the menu opened
         std::optional<BenchShot> shot;
         bool ownCamera = false;  // the bench animation's
         bool desk = false;       // an alchemy lab or enchanter on a desk
@@ -1473,6 +1479,7 @@ void MenuCamera::Start(std::string_view menuName)
     readiedChangeFor = 0.0f;
     // opened straight into, framed for it at once
     spellFramed      = spellView && upperBodyAllowed && !handsReadied;
+    spellReadied     = spellView && upperBodyAllowed && handsReadied;
     const bool upperBody = upperBodyForced || ((Settings::values.upperBody || spellView) && upperBodyAllowed);
     upperBodyFramed  = upperBody;
     if (upperBody) {
@@ -2006,6 +2013,7 @@ void MenuCamera::ApplySpellView(bool magic)
     const bool reframed = framed != spellFramed;
     spellView           = magic;
     spellFramed         = framed;
+    spellReadied        = magic && upperBodyAllowed && handsReadied;
     if (!switched && !reframed) {
         ApplyUpperBody();
         return;
