@@ -508,6 +508,10 @@ namespace
             EndSection();
 
             BeginSection("$SPII_Items"_T);
+            static const bool apparelPreview = GetModuleHandleW(L"ApparelPreview.dll") != nullptr;
+            if (apparelPreview && Settings::CanHideApparelPreviewItems()) {
+                Checkbox("$SPII_HideApparelPreviewItems"_T, values.hideAppPrevItems, "$SPII_HideApparelPreviewItemsTT"_T);
+            }
             if (Checkbox("$SPII_HideItemCard"_T, values.hideItemCard, "$SPII_HideItemCardTT"_T) |
                 Checkbox("$SPII_HideItemPreview"_T, values.hideItemPreview, "$SPII_HideItemPreviewTT"_T)) {
                 camera->ApplyItemHiding();
@@ -515,27 +519,20 @@ namespace
             if (Checkbox("$SPII_AutoAdjustBook"_T, values.autoAdjustBook, "$SPII_AutoAdjustBookTT"_T)) {
                 ItemDisplay::UpdateBook();
             }
-            if (!values.autoAdjustBook && FUCK::CollapsingHeader("$SPII_BookModel"_T)) {
-                FUCK::Indent();
+            if (!values.autoAdjustBook && FUCK::TreeNode("$SPII_BookModel"_T)) {
                 if (ItemSliders("BookModel", values.bookX, values.bookY, values.bookScale, "$SPII_BookModelTT"_T)) {
                     ItemDisplay::UpdateBook();
                 }
-                FUCK::Unindent();
+                FUCK::TreePop();
             }
             Checkbox("$SPII_AutoAdjust"_T, ItemDisplay::AutoAdjustSetting(), "$SPII_AutoAdjustTT"_T);
-            static const bool apparelPreview = GetModuleHandleW(L"ApparelPreview.dll") != nullptr;
-            if (apparelPreview && Settings::CanHideApparelPreviewItems()) {
-                Checkbox("$SPII_HideApparelPreviewItems"_T, values.hideAppPrevItems, "$SPII_HideApparelPreviewItemsTT"_T);
-            }
             // only with Auto-Adjustment off, as it sets these while it places them, and not for what's hidden
             const bool manual = !ItemDisplay::AutoAdjustSetting();
-            if (manual && !values.hideItemPreview && FUCK::CollapsingHeader("$SPII_ItemPreview"_T)) {
-                FUCK::Indent();
+            if (manual && !values.hideItemPreview && FUCK::TreeNode("$SPII_ItemPreview"_T)) {
                 ItemSliders("ItemPreview", values.itemPreviewX, values.itemPreviewY, values.itemPreviewScale, "$SPII_ItemPreviewTT"_T);
-                FUCK::Unindent();
+                FUCK::TreePop();
             }
-            if (manual && !values.hideItemCard && FUCK::CollapsingHeader("$SPII_ItemCard"_T)) {
-                FUCK::Indent();
+            if (manual && !values.hideItemCard && FUCK::TreeNode("$SPII_ItemCard"_T)) {
                 ItemSliders("ItemCard", values.itemCardX, values.itemCardY, values.itemCardScale, "$SPII_ItemCardTT"_T);
                 FUCK::Separator();
                 const ImVec2 screen = FUCK::GetDisplaySize();
@@ -544,7 +541,7 @@ namespace
                     Settings::Save();
                 }
                 FUCK::SetTooltip("$SPII_BenchLabelXTT"_T);
-                FUCK::Unindent();
+                FUCK::TreePop();
             }
             EndSection();
 
