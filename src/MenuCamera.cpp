@@ -1863,17 +1863,16 @@ void MenuCamera::ApplyItemHiding()
 {
     using FUCK::ItemMenus;
     const auto& values = Settings::values;
-    const auto  menus  = [&values](bool items, bool magic, bool crafting) {
+    const auto  menus  = [&values](bool items, bool magic) {
         auto hidden = ItemMenus::kNone;
         if (values.enabled) {
             hidden |= items ? ItemMenus::kItems : ItemMenus::kNone;
             hidden |= magic ? ItemMenus::kMagic : ItemMenus::kNone;
-            hidden |= crafting ? ItemMenus::kCrafting : ItemMenus::kNone;
         }
         return hidden;
     };
-    auto preview = menus(values.hidePreviewItems, values.hidePreviewMagic, values.hidePreviewCrafting);
-    auto card    = menus(values.hideCardItems, values.hideCardMagic, values.hideCardCrafting);
+    auto preview = menus(values.hidePreviewItems, values.hidePreviewMagic);
+    auto card    = menus(values.hideCardItems, values.hideCardMagic);
     if (previewShowsPlayer && HideApparelPreviewItems()) {
         preview |= ItemMenus::kItems;
         card    |= ItemMenus::kItems;

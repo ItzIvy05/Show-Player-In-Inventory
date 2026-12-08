@@ -549,11 +549,10 @@ namespace
             }
             // the card and 3D item hidden in each menu, a row for each
             {
-                bool* const       settings[]{ &values.hidePreviewItems, &values.hideCardItems, &values.hidePreviewMagic, &values.hideCardMagic,
-                    &values.hidePreviewCrafting, &values.hideCardCrafting };
+                bool* const       settings[]{ &values.hidePreviewItems, &values.hideCardItems, &values.hidePreviewMagic, &values.hideCardMagic };
                 bool              hidden[std::size(settings)];
                 const char* const columns[]{ "$SPII_HideItemPreview"_T, "$SPII_HideItemCard"_T };
-                const char* const rows[]{ "$SPII_HideInItems"_T, "$SPII_ShowMagic"_T, "$SPII_ShowCrafting"_T };
+                const char* const rows[]{ "$SPII_HideInItems"_T, "$SPII_ShowMagic"_T };
                 const char* const tooltips[]{ "$SPII_HideItemPreviewTT"_T, "$SPII_HideItemCardTT"_T };
                 for (std::size_t i = 0; i < std::size(settings); ++i) {
                     hidden[i] = *settings[i];
@@ -595,7 +594,7 @@ namespace
 
             Checkbox("$SPII_AutoAdjust"_T, ItemDisplay::AutoAdjustSetting(), "$SPII_AutoAdjustTT"_T);
             const bool fitted      = ItemDisplay::AutoAdjustSetting();
-            const bool preview     = fitted && !(values.hidePreviewItems && values.hidePreviewMagic && values.hidePreviewCrafting);
+            const bool preview     = fitted && !(values.hidePreviewItems && values.hidePreviewMagic);
             const bool previewOpen = SliderGroup("$SPII_ItemPreview"_T, preview,
                 isSet(values.itemPreviewX, values.itemPreviewY, values.itemPreviewScale), reset);
             if (reset) {
@@ -611,7 +610,7 @@ namespace
                 FUCK::TreePop();
             }
 
-            const bool card     = fitted && !(values.hideCardItems && values.hideCardMagic && values.hideCardCrafting);
+            const bool card     = fitted && !(values.hideCardItems && values.hideCardMagic);
             const bool cardOpen = SliderGroup("$SPII_ItemCard"_T, card,
                 isSet(values.itemCardX, values.itemCardY, values.itemCardScale) || values.benchLabelX != 0.0f, reset);
             if (reset) {

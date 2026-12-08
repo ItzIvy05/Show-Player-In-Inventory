@@ -67,13 +67,11 @@ namespace Settings
         // with Apparel Preview, the card and 3D item are hidden while a piece is previewed on the player
         bool hideAppPrevItems  = false;
 
-        // the item card and 3D item kept hidden, in the inventory (and the other item menus), magic menu, and at crafting benches
-        bool hideCardItems       = false;
-        bool hideCardMagic       = false;
-        bool hideCardCrafting    = false;
-        bool hidePreviewItems    = false;
-        bool hidePreviewMagic    = false;
-        bool hidePreviewCrafting = false;
+        // the item card and 3D item kept hidden, in the inventory (and the other item menus), and the magic menu
+        bool hideCardItems     = false;
+        bool hideCardMagic     = false;
+        bool hidePreviewItems  = false;
+        bool hidePreviewMagic  = false;
 
         // the item menus' card spot as last laid out, on a screen of this shape, for a bench opened before any item menu
         float spotAspect       = 0.0f;

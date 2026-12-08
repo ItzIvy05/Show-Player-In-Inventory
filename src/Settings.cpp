@@ -48,10 +48,8 @@ namespace
         { "bHideAppPrevItems", &Settings::Values::hideAppPrevItems },
         { "bHideCardItems",    &Settings::Values::hideCardItems },
         { "bHideCardMagic",    &Settings::Values::hideCardMagic },
-        { "bHideCardCrafting", &Settings::Values::hideCardCrafting },
         { "bHide3DItems",      &Settings::Values::hidePreviewItems },
         { "bHide3DMagic",      &Settings::Values::hidePreviewMagic },
-        { "bHide3DCrafting",   &Settings::Values::hidePreviewCrafting },
         { "fFrameShift",       &Settings::Values::frameShift },
         { "fFrameShiftY",      &Settings::Values::frameShiftY },
         { "fStartFov",         &Settings::Values::startFov },
@@ -97,16 +95,15 @@ namespace Settings
         }
 
         GetINI().Save([](CSimpleIniA& ini) {
-            const auto take = [&ini](const char* key, bool& items, bool& magic, bool& crafting) {
+            const auto take = [&ini](const char* key, bool& items, bool& magic) {
                 if (ini.GetBoolValue(SECTION, key, false)) {
-                    items    = true;
-                    magic    = true;
-                    crafting = true;
+                    items = true;
+                    magic = true;
                 }
                 ini.Delete(SECTION, key);
             };
-            take("bHideItemCard", values.hideCardItems, values.hideCardMagic, values.hideCardCrafting);
-            take("bHideItemPreview", values.hidePreviewItems, values.hidePreviewMagic, values.hidePreviewCrafting);
+            take("bHideItemCard", values.hideCardItems, values.hideCardMagic);
+            take("bHideItemPreview", values.hidePreviewItems, values.hidePreviewMagic);
         });
         Save();
     }
