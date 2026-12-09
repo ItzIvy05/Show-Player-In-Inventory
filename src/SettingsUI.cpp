@@ -607,6 +607,14 @@ namespace
 
             Checkbox("$SPII_FitCard"_T, ItemDisplay::AutoAdjustSetting(), "$SPII_FitCardTT"_T);
             const bool fitted      = ItemDisplay::AutoAdjustSetting();
+            // only where there's no room for the spell beside the player holding theirs up, which wider screens leave
+            if (MenuCamera::IsNarrowScreen()) {
+                FUCK::Indent();
+                FUCK::BeginDisabled(!fitted || !values.previewSpell);
+                Checkbox("$SPII_HideSpell3D"_T, values.hideSpell3D, "$SPII_HideSpell3DTT"_T);
+                FUCK::EndDisabled();
+                FUCK::Unindent();
+            }
             const bool preview     = fitted && !(values.hidePreviewItems && values.hidePreviewMagic);
             const bool previewOpen = SliderGroup("$SPII_ItemPreview"_T, preview,
                 isSet(values.itemPreviewX, values.itemPreviewY, values.itemPreviewScale), reset);

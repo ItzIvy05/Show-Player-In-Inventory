@@ -60,9 +60,10 @@ namespace Settings
         // the open 3D book is moved away from the player when reading from an item menu
         bool autoAdjustBook    = true;
 
-        // the card and 3D item are placed and sized for the screen's shape, ignoring their sliders
+        // the card and 3D item are placed and sized for the screen's shape, which their sliders nudge them from
         bool autoAdjust        = true;
         bool autoAdjustOwn     = false;  // on themed layouts
+        bool hideSpell3D       = true;   // and with it, the magic menu's 3D spell while the player holds it up, on a narrow screen
 
         // with Apparel Preview, the card and 3D item are hidden while a piece is previewed on the player
         bool hideAppPrevItems  = false;

@@ -46,6 +46,7 @@ namespace
         { "bAutoAdjust",       &Settings::Values::autoAdjust },
         { "bAutoAdjustOwn",    &Settings::Values::autoAdjustOwn },
         { "bHideAppPrevItems", &Settings::Values::hideAppPrevItems },
+        { "bHideSpell3D",      &Settings::Values::hideSpell3D },
         { "bHideCardItems",    &Settings::Values::hideCardItems },
         { "bHideCardMagic",    &Settings::Values::hideCardMagic },
         { "bHide3DItems",      &Settings::Values::hidePreviewItems },

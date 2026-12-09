@@ -24,6 +24,7 @@ public:
     void        ApplyAnimation();
     void        ApplyItemHiding();
     void        UpdateSpellHiding();
+    static bool IsNarrowScreen();
     void        OnPerspectiveUpdate(bool firstPerson);
     void        SetCacheFrozen(bool frozen);
     

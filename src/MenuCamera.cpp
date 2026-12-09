@@ -187,8 +187,8 @@ namespace
         const auto& values = Settings::values;
         auto*       ui     = RE::UI::GetSingleton();
         const bool  shown  = !ui || !ui->IsMenuOpen(RE::MagicMenu::MENU_NAME) || MenuCamera::GetSingleton()->IsActive();
-        return values.enabled && values.previewSpell && values.showMagic && shown && IsNarrow() && ItemDisplay::AutoAdjustSetting() &&
-               !EventProcessor::GetSingleton()->IsFittingRoomOpen();
+        return values.enabled && values.previewSpell && values.showMagic && values.hideSpell3D && shown && IsNarrow() &&
+               ItemDisplay::AutoAdjustSetting() && !EventProcessor::GetSingleton()->IsFittingRoomOpen();
     }
 
     // a weapon or spell out, drawing or putting away. equipping in a menu can put it away and draw it again, so a change only counts
@@ -615,7 +615,7 @@ namespace
 
     // every bench view on a wide screen, turned this far further clockwise round the player's chest from above, a smelter's this much
     // less. a smelter's turned back a little at 16:9 too
-    constexpr float BENCH_ORBIT          =  5.0f * RE::NI_PI / 180.0f;
+    constexpr float BENCH_ORBIT          = 5.0f * RE::NI_PI / 180.0f;
     constexpr float SMELTER_ORBIT_BACK   = 17.0f * RE::NI_PI / 180.0f;
     constexpr float SMELTER_ORBIT_NORMAL = -3.0f * RE::NI_PI / 180.0f;
 
@@ -650,7 +650,7 @@ namespace
     // by BenchOrbit
     struct BenchView
     {
-        RE::NiTransform game;    // the game's camera as the menu opened
+        RE::NiTransform game;  // the game's camera as the menu opened
         std::optional<BenchShot> shot;
         bool ownCamera = false;  // the bench animation's
         bool desk = false;       // an alchemy lab or enchanter on a desk
@@ -1882,6 +1882,12 @@ void MenuCamera::ApplyItemHiding()
         preview |= ItemMenus::kMagic;
     }
     FUCK::SetItemDisplayHidden(preview, card);
+}
+
+// too narrow for the magic menu's 3D spell beside the player holding theirs up, so it can be hidden, for the settings panel
+bool MenuCamera::IsNarrowScreen()
+{
+    return IsNarrow();
 }
 
 // the 3D spell's hiding again as what it goes by changes, the screen's shape and Fitting Room included, from the camera's updates and the
