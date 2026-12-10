@@ -12,6 +12,7 @@ namespace SpellHand
         constexpr auto BOTH_HANDS   = RE::FormID{ 0x13F45 };  // the BothHands equip slot, which ritual spells take
         constexpr int  WAKE_FRAMES  = 600;                    // to tell loaded art it's ready. art without a graph never hears
         constexpr int  STRAY_FRAMES = 300;                    // to watch for art still being added as it's stopped
+        constexpr int  FADE_FRAMES  = 30;                     // to keep a stopped spell's light on while the next one's art loads
         constexpr auto ROOT_NODE    = "NPC Root [Root]";
         constexpr auto AWAY         = 100000.0f;              // units a readied hand's own art's moved down, out of sight
         constexpr auto TURN         = -0.7f;                  // radians turned in the magic menu, the right hand towards the camera
@@ -283,9 +284,16 @@ namespace SpellHand
             });
         }
 
-        void RemoveLight(Shown& a_shown)
+        // a stopped spell's light, kept on till the next one's is, so the hand doesn't go dark between them while its art loads
+        struct Fading
         {
-            auto& lit = a_shown.lit;
+            RE::NiPointer<RE::NiLight> lit;
+            int                        frames;
+        };
+        std::vector<Fading> fading;
+
+        void RemoveLight(RE::NiPointer<RE::NiLight>& lit)
+        {
             if (!lit) {
                 return;
             }
@@ -307,7 +315,9 @@ namespace SpellHand
             if (a_shown.begun) {
                 strays.push_back({ a_shown.art, std::move(a_shown.before), STRAY_FRAMES });
             }
-            RemoveLight(a_shown);
+            if (a_shown.lit) {
+                fading.push_back({ std::move(a_shown.lit), FADE_FRAMES });
+            }
             a_shown = {};
         }
 
@@ -385,6 +395,19 @@ namespace SpellHand
                     child->local.translate.z -= AWAY;
                 }
             }
+        }
+
+        // off once a light that's coming is on, or straight away with none coming
+        void FadeLights(bool a_now)
+        {
+            const auto coming = [](const Shown& a_shown) { return a_shown.art && a_shown.light && !a_shown.lit; };
+            const bool waiting = !a_now && (coming(shown) || coming(held));
+            for (auto& one : fading) {
+                if (!waiting || --one.frames <= 0) {
+                    RemoveLight(one.lit);
+                }
+            }
+            std::erase_if(fading, [](const Fading& one) { return !one.lit; });
         }
 
         // the art's graph waits in its intro, dim, until it's told the spell's ready, which it can only be once the art's loaded. its hand
@@ -612,6 +635,7 @@ namespace SpellHand
         }
         Wake(shown);
         Wake(held);
+        FadeLights(false);
         Sweep();
     }
 
@@ -624,6 +648,7 @@ namespace SpellHand
     {
         StopArt(shown);
         StopArt(held);
+        FadeLights(true);
         Restore(true, true);
         Charge(false);
         closed = true;
