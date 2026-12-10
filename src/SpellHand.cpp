@@ -6,6 +6,9 @@ namespace SpellHand
     {
         constexpr auto RIGHT_NODE   = "NPC R MagicNode [RMag]";
         constexpr auto LEFT_NODE    = "NPC L MagicNode [LMag]";
+		constexpr auto RIGHT_HAND   = RE::FormID{ 0x13F42 };
+		constexpr auto LEFT_HAND    = RE::FormID{ 0x13F43 };  // the LeftHand one, which a Vampire Lord's spells take
+		constexpr auto EITHER_HAND  = RE::FormID{ 0x13F44 };
         constexpr auto BOTH_HANDS   = RE::FormID{ 0x13F45 };  // the BothHands equip slot, which ritual spells take
         constexpr int  WAKE_FRAMES  = 600;                    // to tell loaded art it's ready. art without a graph never hears
         constexpr int  STRAY_FRAMES = 300;                    // to watch for art still being added as it's stopped
@@ -182,11 +185,20 @@ namespace SpellHand
             return effect ? effect->data.castingArt : nullptr;
         }
 
-        bool IsBothHands(RE::MagicItem* spell)
+        RE::FormID SlotOf(RE::MagicItem* spell)
         {
             auto* item = spell ? spell->As<RE::SpellItem>() : nullptr;
             auto* slot = item ? item->GetEquipSlot() : nullptr;
-            return slot && slot->GetFormID() == BOTH_HANDS;
+            return slot ? slot->GetFormID() : 0;
+        }
+
+        bool IsBothHands(RE::MagicItem* spell) { return SlotOf(spell) == BOTH_HANDS; }
+
+        // a spell or scroll that's equipped in a hand, not a power, a shout, or an active effect, which have their own 3D shown
+        RE::MagicItem* HandSpell(RE::MagicItem* spell)
+        {
+            const auto slot = SlotOf(spell);
+            return slot == LEFT_HAND || slot == RIGHT_HAND || slot == EITHER_HAND || slot == BOTH_HANDS ? spell : nullptr;
         }
 
         // what the game shows in a readied hand, whose art hangs under its magic node
@@ -450,10 +462,20 @@ namespace SpellHand
             return object && object->As<RE::MagicItem>();
         }
 
+        // a hand a one-hand spell's kept to can show it holding a spell or nothing, as a Vampire Lord's left, whose spells can be taken off
+        bool IsFreeFor(bool left)
+        {
+            auto* object = RE::PlayerCharacter::GetSingleton()->GetEquippedObject(left);
+            return !object || object->As<RE::MagicItem>();
+        }
+
         // readied, the left hand's the one spells are shown in when the spell's equipped there and not in the right, or when it holds a
         // spell and the right doesn't, as with a weapon or nothing in the right
         bool IsInLeftHand(RE::MagicItem* spell)
         {
+            if (const auto slot = SlotOf(spell); slot == LEFT_HAND || slot == RIGHT_HAND) {
+                return slot == LEFT_HAND;
+            }
             auto*      player = RE::PlayerCharacter::GetSingleton();
             auto*      left   = player->GetEquippedObject(true);
             auto*      right  = player->GetEquippedObject(false);
@@ -465,7 +487,7 @@ namespace SpellHand
         bool HasLeft(Arms a_arms) { return a_arms == Arms::kLeft || a_arms == Arms::kBoth; }
 
         // hands down, the arms are raised to hold it, the right, the left it's equipped in, or both as the spell's held, with the spell
-        // equipped in the left held up there too, beside the one in the right, and the right's own held while what's hovered has no art.
+        // equipped in the left held up there too, beside the one in the right, and the right's own held while the hovered spell has no art.
         // readied, they stay as they are, and it takes the place of the spell in its hand, never a weapon's or an empty fist, unless
         // that's the same art
         void Show(FUCK::ICameraClient* client, RE::MagicItem* spell, bool turn, bool raise)
@@ -476,15 +498,16 @@ namespace SpellHand
                 auto* item = equipped[a_hand] ? equipped[a_hand]->As<RE::MagicItem>() : nullptr;
                 return CastingArtOf(item) ? item : nullptr;
             };
-            if (turn && !CastingArtOf(spell)) {
+            if (turn && spell && !CastingArtOf(spell)) {
                 spell = spellIn(0);
             }
             const bool both      = IsBothHands(spell);
             auto*      art       = CastingArtOf(spell);
-            auto*      heldSpell = turn && !both ? spellIn(1) : nullptr;
+            auto*      heldSpell = turn && spell && !both ? spellIn(1) : nullptr;
             auto*      heldArt   = CastingArtOf(heldSpell);
             const bool inLeft    = !both && !heldSpell &&
-                                (raise ? spell && equipped[0] != spell && equipped[1] == spell : IsInLeftHand(spell));
+                                (raise ? SlotOf(spell) == LEFT_HAND || (spell && equipped[0] != spell && equipped[1] == spell) :
+                                         IsInLeftHand(spell));
 
             Arms arms = !raise || !art ? Arms::kNone : both ? Arms::kBoth : inLeft ? Arms::kLeft : Arms::kRight;
             // the same art as the hovered spell's is shown with it, in both hands
@@ -496,8 +519,14 @@ namespace SpellHand
             }
             if (!raise) {
                 const int holding = (HoldsSpell(false) ? 1 : 0) | (HoldsSpell(true) ? 2 : 0);
-                left              = (holding & 2) && (both || inLeft);
-                right             = (holding & 1) && (both || !left);
+                const auto slot   = SlotOf(spell);
+                if (slot == LEFT_HAND || slot == RIGHT_HAND) {
+                    left  = slot == LEFT_HAND && IsFreeFor(true);
+                    right = slot == RIGHT_HAND && IsFreeFor(false);
+                } else {
+                    left  = (holding & 2) && (both || inLeft);
+                    right = (holding & 1) && (both || !left);
+                }
             }
             right = art && right && ReadiedArtOf(false) != art;
             left  = art && left && ReadiedArtOf(true) != art;
@@ -569,7 +598,7 @@ namespace SpellHand
         const bool raise  = !readied;
         const bool inMenu = magicMenu && FUCK::IsCameraSubject(player);
         // turned for the view only with hands down, as readied they're shown as they stand
-        Show(client, inMenu ? GetHovered() : nullptr, inMenu && raise, raise);
+        Show(client, inMenu ? HandSpell(GetHovered()) : nullptr, inMenu && raise, raise);
         for (auto* each : { &shown, &held }) {
             if (each->art && !each->begun && (each->wait -= interval) <= 0.0f) {
                 StartArt(*each);
@@ -584,6 +613,11 @@ namespace SpellHand
         Wake(shown);
         Wake(held);
         Sweep();
+    }
+
+    bool HoversHandSpell()
+    {
+        return HandSpell(GetHovered()) != nullptr;
     }
 
     void Clear(FUCK::ICameraClient* client)

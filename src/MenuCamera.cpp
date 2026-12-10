@@ -181,12 +181,14 @@ namespace
 
     // by the settings, with the menus closed too, as the magic menu loads the spell hovered as it's made, before it's open to hide it
     // then. hidden in the magic menu alone, so whatever's open meanwhile. not under Fitting Room's outfit editor, where the spell isn't
-    // held up, nor in a magic menu nobody's shown in (in combat, seated), where it's back with the next spell hovered
+    // held up, nor in a magic menu nobody's shown in (in combat, seated), where it's back with the next spell hovered. nor for a power, a
+    // shout, or an active effect, which no hand holds
     bool HidesSpellPreview()
     {
         const auto& values = Settings::values;
         auto*       ui     = RE::UI::GetSingleton();
-        const bool  shown  = !ui || !ui->IsMenuOpen(RE::MagicMenu::MENU_NAME) || MenuCamera::GetSingleton()->IsActive();
+        const bool  open   = ui && ui->IsMenuOpen(RE::MagicMenu::MENU_NAME);
+        const bool  shown  = !open || (MenuCamera::GetSingleton()->IsActive() && SpellHand::HoversHandSpell());
         return values.enabled && values.previewSpell && values.showMagic && values.hideSpell3D && shown && IsNarrow() &&
                ItemDisplay::AutoAdjustSetting() && !EventProcessor::GetSingleton()->IsFittingRoomOpen();
     }
@@ -1894,8 +1896,20 @@ bool MenuCamera::IsNarrowScreen()
 // settings panel
 void MenuCamera::UpdateSpellHiding()
 {
-    if (HidesSpellPreview() != spellPreviewHidden) {
-        ApplyItemHiding();
+    if (HidesSpellPreview() == spellPreviewHidden) {
+        return;
+    }
+    ApplyItemHiding();
+    // let go of as one's hovered with nothing held, whose 3D the menu asked for while still hidden, so it's asked for again
+    auto* ui   = RE::UI::GetSingleton();
+    auto  menu = !spellPreviewHidden && ui ? ui->GetMenu<RE::MagicMenu>() : nullptr;
+    if (auto* movie = menu ? menu->uiMovie.get() : nullptr) {
+        RE::GFxValue args[2];
+        args[0] = "UpdateItem3D";
+        movie->CreateArray(&args[1]);
+        RE::GFxValue yes{ true };
+        args[1].PushBack(yes);
+        movie->Invoke("_global.gfx.io.GameDelegate.call", nullptr, args, 2);
     }
 }
 

@@ -8,4 +8,7 @@ namespace SpellHand
 {
     void Update(FUCK::ICameraClient* client, bool magicMenu, bool readied, float interval);
     void Clear(FUCK::ICameraClient* client);
+
+    // whether the magic menu's hovered entry is a spell held in a hand, whose own 3D can go as it's shown there
+    [[nodiscard]] bool HoversHandSpell();
 }
