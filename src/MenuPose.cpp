@@ -5,6 +5,7 @@
 namespace
 {
     using ManagerPtr = RE::BSTSmartPointer<RE::BSAnimationGraphManager>;
+    using GraphSink  = RE::BSTEventSink<RE::BSAnimationGraphEvent>;
 
     // the reference's graph build (the Load3D path when the holder has no manager), the holder's install, and its bind to the loaded 3D
     using BuildGraphs_t = void(RE::TESObjectREFR*);
@@ -16,10 +17,11 @@ namespace
 
     constexpr std::size_t PLAYER_UPDATE = 0xAD;
 
-    ManagerPtr      world;
-    ManagerPtr      standIn;  // kept between menus while its 3D and the gear in hand are the same
-    RE::NiAVObject* standIn3D = nullptr;
-    RE::NiAVObject* world3D[2]{};
+    ManagerPtr              world;
+    std::vector<GraphSink*> worldSinks;  // other plugins' on it, as it was caught
+    ManagerPtr              standIn;     // kept between menus while its 3D and the gear in hand are the same
+    RE::NiAVObject*         standIn3D = nullptr;
+    RE::NiAVObject*         world3D[2]{};
 
     bool active   = false;
     bool stepping = false;
@@ -268,6 +270,47 @@ namespace
         return false;
     }
 
+    // other plugins' sinks for the world graph's events, which a fresh graph is built without. the game's own are left to the build,
+    // which adds what it needs, as some go with the graph torn down
+    std::vector<GraphSink*> PluginSinks(const ManagerPtr& manager)
+    {
+        static const auto game = [] {
+            const auto  base = reinterpret_cast<std::uintptr_t>(::GetModuleHandleW(nullptr));
+            const auto* dos  = reinterpret_cast<const IMAGE_DOS_HEADER*>(base);
+            const auto* nt   = reinterpret_cast<const IMAGE_NT_HEADERS64*>(base + dos->e_lfanew);
+            return std::pair{ base, base + nt->OptionalHeader.SizeOfImage };
+        }();
+        std::vector<GraphSink*> sinks;
+        if (!manager) {
+            return sinks;
+        }
+        for (const auto& graph : manager->graphs) {
+            if (!graph) {
+                continue;
+            }
+            const RE::BSTEventSource<RE::BSAnimationGraphEvent>* source = graph.get();
+            for (auto* sink : source->sinks) {
+                // the game's by where its class's vtable is
+                const auto vtable = sink ? *reinterpret_cast<const std::uintptr_t*>(sink) : 0;
+                if (sink && (vtable < game.first || vtable >= game.second) && std::ranges::find(sinks, sink) == sinks.end()) {
+                    sinks.push_back(sink);
+                }
+            }
+        }
+        return sinks;
+    }
+
+    // other plugins' sinks back on the world graph, as a fresh one's built without them and the engine's install may let them go, so
+    // they keep hearing the player's events. Attack Trails, for one, only adds its own again for a new 3D
+    void Rejoin(RE::PlayerCharacter* player)
+    {
+        for (auto* sink : worldSinks) {
+            player->RemoveAnimationGraphEventSink(sink);
+            player->AddAnimationGraphEventSink(sink);
+        }
+        worldSinks.clear();
+    }
+
     // the stand-in followed the equips, so its hand state goes into a fresh world graph, and a weapon that's out is drawn on it
     bool Rebuild(RE::PlayerCharacter* player, RE::MiddleHighProcessData* middleHigh)
     {
@@ -339,6 +382,7 @@ namespace MenuPose
             return;
         }
         world          = middleHigh->animationGraphManager;
+        worldSinks     = PluginSinks(world);
         world3D[0]     = player->Get3D1(false);
         world3D[1]     = player->Get3D1(true);
         locationAtOpen = player->GetPosition();
@@ -364,6 +408,7 @@ namespace MenuPose
             logger::error("[MenuPose] no stand-in graph came back in {}, so the player keeps their own.", menuName);
             PutBackByHand(middleHigh, world);
             world.reset();
+            worldSinks.clear();
             standIn.reset();
             return;
         }
@@ -402,6 +447,7 @@ namespace MenuPose
         const bool rebuilt = player->Get3D1(false) != world3D[0] || player->Get3D1(true) != world3D[1];
         standInGear        = now;
         if ((now != gearAtOpen || rebuilt) && Rebuild(player, middleHigh)) {
+            Rejoin(player);
             world.reset();
             standIn.reset();
             standIn3D       = nullptr;
@@ -423,6 +469,7 @@ namespace MenuPose
             const bool bound = bind(holder);
             logger::warn("[MenuPose] the player's 3D was rebuilt in the menu, world graph bound again ({}).", bound);
         }
+        Rejoin(player);
         world.reset();
         if (drawnAtOpen || finishedSheathe) {
             standIn.reset();
@@ -471,6 +518,7 @@ namespace MenuPose
             }
             world.reset();
         }
+        worldSinks.clear();
         standIn.reset();
         standIn3D   = nullptr;
         drawnAtOpen = false;

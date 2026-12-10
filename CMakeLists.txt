@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.21)
 
 set(NAME "ShowPlayerInInventory" CACHE STRING "")
-set(VERSION 3.0.10)
+set(VERSION 4.0.0)
 
 # ---- Project ----
 

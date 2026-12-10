@@ -6,6 +6,7 @@ set(sources ${sources}
 	src/PCH.cpp
 	src/Settings.cpp
 	src/SettingsUI.cpp
+	src/SpellHand.cpp
 	src/ViewSwitchFix.cpp
 	src/main.cpp
 )

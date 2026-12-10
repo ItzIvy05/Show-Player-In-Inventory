@@ -4,31 +4,13 @@
 #include "ItemDisplay.h"
 #include "MenuPose.h"
 #include "SettingsUI.h"
-#include "TrueDirectionalMovementAPI.h"
+#include "SpellHand.h"
 
 // windows.h macro
 #undef GetObject
 
 namespace
 {
-    // True Directional Movement turns the player to where the camera looks with a weapon or magic out, so in a menu that doesn't pause,
-    // with FUCK's camera in front, it turned their back on it. its directional movement is off while they're shown
-    bool g_tdmHeld = false;
-
-    void HoldTDM(bool a_hold)
-    {
-        static auto* tdm = static_cast<TDM_API::IVTDM1*>(TDM_API::RequestPluginAPI(TDM_API::InterfaceVersion::V1));
-        if (!tdm || a_hold == g_tdmHeld) {
-            return;
-        }
-        if (a_hold) {
-            g_tdmHeld = tdm->RequestDisableDirectionalMovement(SKSE::GetPluginHandle()) == TDM_API::APIResult::OK;
-        } else {
-            tdm->ReleaseDisableDirectionalMovement(SKSE::GetPluginHandle());
-            g_tdmHeld = false;
-        }
-    }
-
     // the body framed from the top of the screen nearly to the bottom, as -1 to 1 from the bottom up
     constexpr float FRAMING_TOP    = 1.0f;
     constexpr float FRAMING_BOTTOM = -0.9f;
@@ -157,7 +139,7 @@ namespace
     }
 
     // the automatic frame shift on wider screens: a base amount for 21:9 (43:18), extra outside crafting menus, and more for 32:9
-    constexpr float WIDE_FRAME_SHIFT       = -0.5f;
+    constexpr float WIDE_FRAME_SHIFT       = -0.35f;
     constexpr float WIDE_FRAME_SHIFT_ITEMS = -0.2f;
     constexpr float WIDE_FRAME_SHIFT_SUPER = -0.4f;
     constexpr float WIDE_ASPECT            = 43.0f / 18.0f;
@@ -175,16 +157,73 @@ namespace
     bool  readingBook = false;
     float bookPan     = 0.0f;
 
-    // how far right or left the player is moved from the default framing
-    float GetFrameShift()
+    // the magic menu's spell preview, framed further right
+    bool spellFramed = false;
+    bool spellReadied = false;  // and with hands readied, framed as they stand, a touch further out on a narrow screen
+
+    // Remember Camera: this session's camera is kept for the next. the spell preview's view is its own, so the view it took over from is
+    // kept aside as it does (ApplySpellView), to ease back to as it ends, and put back before the session ends in it, so that's the one
+    // remembered rather than the spell's. its facing only with Remember Facing
+    bool                            remembering       = false;
+    bool                            rememberingFacing = false;
+    std::optional<FUCK::CameraView> keptView;
+
+    // 16:9 and narrower, where the spell held up has little room beside the list, so it's framed looser, and with Auto-Adjustment the
+    // menu's own 3D spell, over the player, is hidden. a theme Auto-Adjustment's off for may have moved it out of the way already
+    constexpr float NARROW_ASPECT = 2.0f;  // between 16:9 and 21:9
+    bool            spellPreviewHidden = false;
+
+    bool IsNarrow()
+    {
+        const ImVec2 display = FUCK::GetDisplaySize();
+        return display.y > 0.0f && display.x / display.y < NARROW_ASPECT;
+    }
+
+    // by the settings, with the menus closed too, as the magic menu loads the spell hovered as it's made, before it's open to hide it
+    // then. hidden in the magic menu alone, so whatever's open meanwhile. not under Fitting Room's outfit editor, where the spell isn't
+    // held up, nor in a magic menu nobody's shown in (in combat, seated), where it's back with the next spell hovered. nor for a power, a
+    // shout, or an active effect, which no hand holds
+    bool HidesSpellPreview()
+    {
+        const auto& values = Settings::values;
+        auto*       ui     = RE::UI::GetSingleton();
+        const bool  open   = ui && ui->IsMenuOpen(RE::MagicMenu::MENU_NAME);
+        const bool  shown  = !open || (MenuCamera::GetSingleton()->IsActive() && SpellHand::HoversHandSpell());
+        return values.enabled && values.previewSpell && values.showMagic && values.hideSpell3D && shown && IsNarrow() &&
+               ItemDisplay::AutoAdjustSetting() && !EventProcessor::GetSingleton()->IsFittingRoomOpen();
+    }
+
+    // a weapon or spell out, drawing or putting away. equipping in a menu can put it away and draw it again, so a change only counts
+    // once it's held for a moment (MenuCamera::Update)
+    bool IsReadiedNow()
+    {
+        return RE::PlayerCharacter::GetSingleton()->AsActorState()->GetWeaponState() != RE::WEAPON_STATE::kSheathed;
+    }
+
+    // at a smelter, whose view on a wide screen sits the player further right and turns back the other way a little
+    bool atSmelter = false;
+
+    // how far the screen is from 16:9 to 21:9, 0 to 1. what's set for 16:9 holds there, and wider screens ease over to their own
+    float WideShare()
     {
         const ImVec2 display = FUCK::GetDisplaySize();
         const float  aspect  = display.y > 0.0f ? display.x / display.y : NORMAL_ASPECT;
-        const float  wide    = std::clamp((aspect - NORMAL_ASPECT) / (WIDE_ASPECT - NORMAL_ASPECT), 0.0f, 1.0f);
+        return std::clamp((aspect - NORMAL_ASPECT) / (WIDE_ASPECT - NORMAL_ASPECT), 0.0f, 1.0f);
+    }
+
+    // how far right or left the player is moved from the default framing
+    float GetFrameShift()
+    {
+        constexpr float SMELTER_FRAME_SHIFT = 0.3f;
+        const ImVec2 display = FUCK::GetDisplaySize();
+        const float  aspect  = display.y > 0.0f ? display.x / display.y : NORMAL_ASPECT;
+        const float  wide    = WideShare();
         const float  ultra   = std::clamp((aspect - WIDE_ASPECT) / (SUPER_WIDE_ASPECT - WIDE_ASPECT), 0.0f, 1.0f);
         auto*        ui      = RE::UI::GetSingleton();
         const bool   bench   = ui->IsMenuOpen(RE::CraftingMenu::MENU_NAME) || ui->IsMenuOpen(Settings::STAFF_CRAFTING_MENU.data());
-        return Settings::values.frameShift + (WIDE_FRAME_SHIFT + (bench ? 0.0f : WIDE_FRAME_SHIFT_ITEMS)) * wide + WIDE_FRAME_SHIFT_SUPER * ultra;
+        return Settings::values.frameShift +
+               (WIDE_FRAME_SHIFT + (bench ? 0.0f : WIDE_FRAME_SHIFT_ITEMS) + (bench && atSmelter ? SMELTER_FRAME_SHIFT : 0.0f)) * wide +
+               WIDE_FRAME_SHIFT_SUPER * ultra;
     }
 
     // how much bigger the FOV setting shows the body than at its default. half of what a camera standing still would give: the framing
@@ -223,7 +262,26 @@ namespace
             const float book    = std::max(x, std::min(base + Settings::values.frameShift + BOOK_FRAME_SHIFT, aspect - BOOK_EDGE_ROOM));
             x += (book - x) * reading;
         }
-        return { x / aspect, MIDDLE_Y + Settings::values.frameShiftY, HALF_HEIGHT * FovZoom() };
+
+        // the spell preview, further right, with the hand held up on the list's side. narrow, less far over, smaller and a little higher,
+        // as the camera pans down and out, so a raised hand or a head turned away isn't cut off. FUCK eases over as it changes
+        constexpr float SPELL_FRAME_SHIFT        = 0.15f;
+        constexpr float SPELL_NARROW_FRAME_SHIFT = 0.25f;
+        constexpr float SPELL_NARROW_RISE        = 0.18f;  // in half the screen's height
+        constexpr float SPELL_NARROW_SCALE       = 0.75f;
+        constexpr float SPELL_READIED_SCALE      = 0.92f;
+        float           y                        = MIDDLE_Y + Settings::values.frameShiftY;
+        float           half                     = HALF_HEIGHT * FovZoom();
+        if (spellFramed && IsNarrow()) {
+            x += SPELL_NARROW_FRAME_SHIFT;
+            y += SPELL_NARROW_RISE;
+            half *= SPELL_NARROW_SCALE;
+        } else if (spellFramed) {
+            x += SPELL_FRAME_SHIFT;
+        } else if (spellReadied && IsNarrow()) {
+            half *= SPELL_READIED_SCALE;
+        }
+        return { x / aspect, y, half };
     }
 
     bool IsCursorOverList()
@@ -557,6 +615,18 @@ namespace
         float down;
     };
 
+    // every bench view on a wide screen, turned this far further clockwise round the player's chest from above, a smelter's this much
+    // less. a smelter's turned back a little at 16:9 too
+    constexpr float BENCH_ORBIT          = 5.0f * RE::NI_PI / 180.0f;
+    constexpr float SMELTER_ORBIT_BACK   = 17.0f * RE::NI_PI / 180.0f;
+    constexpr float SMELTER_ORBIT_NORMAL = -3.0f * RE::NI_PI / 180.0f;
+
+    float BenchOrbit()
+    {
+        const float wide = WideShare();
+        return atSmelter ? SMELTER_ORBIT_NORMAL + (BENCH_ORBIT - SMELTER_ORBIT_BACK - SMELTER_ORBIT_NORMAL) * wide : BENCH_ORBIT * wide;
+    }
+
     constexpr BenchShot WORKBENCH_SHOT  { 112.0f, -66.2f, 57.2f, -66.4f, 30.0f };  // also the anvil, and any bench without its own camera
     constexpr BenchShot GRINDSTONE_SHOT { 102.2f, -47.0f, 57.7f, -77.1f, 30.0f };
     constexpr BenchShot ALCHEMY_LAB_SHOT{ 130.4f, -66.6f, 34.9f, -70.8f, 21.5f };  // free-standing, not on a desk
@@ -578,7 +648,8 @@ namespace
 
     // how a workbench is shown. the grindstone, a freestanding alchemy lab or enchanter, and any other bench without its own camera get
     // a hand-set view (shot) with no framing. the rest start from their camera, turned 45 degrees anticlockwise around the player (25
-    // for an alchemy lab or enchanter on a desk, framed from the chest up), and ease into the framing near the list
+    // for an alchemy lab or enchanter on a desk, framed from the chest up), and ease into the framing near the list. all then orbit
+    // by BenchOrbit
     struct BenchView
     {
         RE::NiTransform game;  // the game's camera as the menu opened
@@ -599,7 +670,7 @@ namespace
         float nearest = REACH;
         const RE::NiPoint3 from = player->GetPosition();
         RE::TES::GetSingleton()->ForEachReferenceInRange(player, REACH, [&](auto&& a_ref) {
-            RE::TESObjectREFR* candidate = RefOf(a_ref);
+            RE::TESObjectREFR* candidate = RefOf(a_ref);  // typed, so the As below isn't called on a dependent type
             auto* base = candidate ? candidate->GetBaseObject() : nullptr;
             auto* furniture = base ? base->As<RE::TESFurniture>() : nullptr;
             if (furniture && furniture->HasKeywordString("DLC2StaffEnchanter")) {
@@ -669,8 +740,12 @@ namespace
             constexpr float RADIANS = RE::NI_PI / 180.0f;
             const RE::NiPoint3 ahead{ std::sin(facing), std::cos(facing), 0.0f };
             const RE::NiPoint3 right{ std::cos(facing), -std::sin(facing), 0.0f };
-            const RE::NiPoint3 eye = *chest + right * shot->right + ahead * shot->forward + RE::NiPoint3{ 0.0f, 0.0f, shot->up };
-            PlaceCamera(camera, eye, facing + shot->round * RADIANS, shot->down * RADIANS);
+            const float        orbit = BenchOrbit();
+            const RE::NiPoint3 away  = right * shot->right + ahead * shot->forward;
+            const float        c     = std::cos(orbit);
+            const float        s     = std::sin(orbit);
+            const RE::NiPoint3 eye   = *chest + RE::NiPoint3{ away.x * c + away.y * s, away.y * c - away.x * s, shot->up };
+            PlaceCamera(camera, eye, facing + shot->round * RADIANS + orbit, shot->down * RADIANS);
 
             // slid horizontally or vertically by the frame shifts, as framed views are. the shifts are in half the screen's height, so
             // it's that much of the view's height where the chest is
@@ -695,8 +770,8 @@ namespace
             return perShift;
         }
 
-        // anticlockwise round the chest from above
-        const float angle = (view.desk ? 25.0f : 45.0f) * RE::NI_PI / 180.0f;
+        // anticlockwise round the chest from above, less the orbit
+        const float angle = (view.desk ? 25.0f : 45.0f) * RE::NI_PI / 180.0f - BenchOrbit();
         RE::NiMatrix3 turn;
         turn.entry[0][0] = std::cos(angle);
         turn.entry[0][1] = -std::sin(angle);
@@ -1114,6 +1189,8 @@ void MenuCamera::Start(std::string_view menuName)
     // the furniture and free cameras aren't the player's own, so switching either to third person would break it. a crafting menu keeps the
     // furniture camera, with FUCK over it (furnitureBase)
     const bool crafting = Settings::IsCraftingMenu(menuName);
+    auto*      workbench = crafting ? GetWorkbench(player) : nullptr;
+    atSmelter            = workbench && workbench->HasKeywordString("CraftingSmelter");
     const bool atFurnitureCamera = camera->currentState->id == RE::CameraState::kFurniture;
     const bool ownCamera = camera->IsInFreeCameraMode() || (atFurnitureCamera && !crafting);
     // nor while a script holds the view, as in a scene
@@ -1403,6 +1480,21 @@ void MenuCamera::Start(std::string_view menuName)
         options.flags |= FUCK::CameraSessionFlags::kNoTurning;
     }
 
+    // opens where the camera was left last time, otherwise from the default framing. not on the move, as that view is from behind and the
+    // remembered one is from the front, nor with anyone else shown, in containers, on a horse, seated, or in a conversation, as a
+    // remembered angle wouldn't suit the spot, nor for Apparel Preview, which frames the whole body
+    remembering = Settings::values.rememberCamera && !moving && !mounted && !seated && !talking && !shownOther && !previewShowsPlayer &&
+                  !crafting && !container;
+    // and how they were turned, which wins over turning them to face the camera. not holding someone, who'd be seen catching up
+    rememberingFacing = remembering && Settings::values.rememberFacing && !holding;
+    keptView.reset();
+    if (remembering) {
+        options.flags |= FUCK::CameraSessionFlags::kRememberCamera;
+    }
+    if (rememberingFacing) {
+        options.flags |= FUCK::CameraSessionFlags::kRememberFacing;
+    }
+
     // the obstruction hiding goes by the same part of the body. not on a dragon, whose framing already shows the rider with some of it.
     // a merchant always, as across a counter they're seen from the chest up, and whoever's given a gift, face to face in a conversation,
     // and a desk's alchemy lab or enchanter. never the player shown
@@ -1410,7 +1502,13 @@ void MenuCamera::Start(std::string_view menuName)
     const bool onDragon = riddenRace && riddenRace->data.flags.any(RE::RACE_DATA::Flag::kFlies);
     upperBodyForced  = shownMerchant || (gift && shownFollower) || (bench && bench->desk);
     upperBodyAllowed = !onDragon && !previewShowsPlayer && !crafting;
-    const bool upperBody = upperBodyForced || (Settings::values.upperBody && upperBodyAllowed);
+    spellView        = Settings::values.previewSpell && menuName == RE::MagicMenu::MENU_NAME;
+    handsReadied     = IsReadiedNow();
+    readiedChangeFor = 0.0f;
+    // opened straight into, framed for it at once
+    spellFramed      = spellView && upperBodyAllowed && !handsReadied;
+    spellReadied     = spellView && upperBodyAllowed && handsReadied;
+    const bool upperBody = upperBodyForced || ((Settings::values.upperBody || spellView) && upperBodyAllowed);
     upperBodyFramed  = upperBody;
     if (upperBody) {
         options.flags |= FUCK::CameraSessionFlags::kFrameUpperBody;
@@ -1418,8 +1516,9 @@ void MenuCamera::Start(std::string_view menuName)
 
     // an animation can kneel the player at a chest, settle them into a seat or bed, or stand them up from petting a dog as the menu opens,
     // so the framing follows on foot too. framed from the chest up, it follows drawing a weapon or crouching, as idle sway doesn't change
-    // the upper body's measure. not riding or on the move, whose views FUCK places from behind, nor at a bench, framed by its own view
-    if (looting || seated || upperBody || (!riding && !moving && !bench)) {
+    // the upper body's measure. not riding or on the move, whose views FUCK places from behind, nor at a crafting station but a desk,
+    // framed by its own view, where the work's animation (shovelling at a smelter) would have the camera bob along with it
+    if (upperBody || (!crafting && (looting || seated || (!riding && !moving)))) {
         options.flags |= FUCK::CameraSessionFlags::kFollowPose;
     }
 
@@ -1443,7 +1542,6 @@ void MenuCamera::Start(std::string_view menuName)
         options.startTilt = GetTilt();
     }
 
-    HoldTDM(subject == player);
     if (!FUCK::BeginCameraSession(options)) {
         logger::warn("[MenuCamera] FUCK's camera wouldn't start.");
         active = true;  // let Stop undo the setup above
@@ -1454,6 +1552,14 @@ void MenuCamera::Start(std::string_view menuName)
     active = true;
     ApplyAnimation();
     ItemDisplay::UpdateBook();
+
+    // opened straight into the spell preview over a remembered view, which it takes over from as a switch to it would, the subject
+    // turned at once rather than seen turning
+    if (remembering && spellView) {
+        spellView = false;
+        ApplySpellView(true);
+        FUCK::SetCameraSubjectYaw(this, 0.0f, false);
+    }
 
     // defer the tutorial until the initial framing updates finish
     tutorialPending = !Settings::values.tutorialSeen;
@@ -1507,6 +1613,14 @@ void MenuCamera::Stop()
         return;
     }
 
+    // the view the spell preview took over from, put back at once so it's the one remembered
+    if (keptView && HasCamera()) {
+        FUCK::SetCameraView(this, *keptView, false);
+    }
+    keptView.reset();
+    remembering       = false;
+    rememberingFacing = false;
+
     active = false;
     MenuPose::End();
     tutorialPending = false;
@@ -1517,8 +1631,8 @@ void MenuCamera::Stop()
     SetFrozen(false);
 
     // FUCK's camera comes off first, then everything Start changed goes back
+    SpellHand::Clear(this);
     FUCK::EndCameraSession(this);
-    HoldTDM(false);
     RemoveShade();
     ShowPlayer();
 
@@ -1578,6 +1692,30 @@ void MenuCamera::Update(float interval)
         return;
     }
 
+    // once a frame, as the menu switched over from (inventory to magic) can still be advancing with the one switched to, each running
+    // this, which doubled the camera's moves. a second call that soon after the first is the same frame
+    constexpr auto SAME_FRAME = std::chrono::microseconds(500);
+    const auto     now        = std::chrono::steady_clock::now();
+    if (now - lastUpdate < SAME_FRAME) {
+        return;
+    }
+    lastUpdate = now;
+
+    // shownMenu stays the inventory when it switches over to magic, as the two share a view
+    constexpr float READIED_SETTLE = 0.5f;  // seconds
+    readiedChangeFor = IsReadiedNow() == handsReadied ? 0.0f : readiedChangeFor + interval;
+    if (readiedChangeFor >= READIED_SETTLE) {
+        handsReadied     = !handsReadied;
+        readiedChangeFor = 0.0f;
+    }
+
+    // and not under Fitting Room's outfit editor, which shows the player in what they'd wear
+    const bool spells = Settings::values.previewSpell && RE::UI::GetSingleton()->IsMenuOpen(RE::MagicMenu::MENU_NAME) &&
+                        !EventProcessor::GetSingleton()->IsFittingRoomOpen();
+    SpellHand::Update(this, spells, handsReadied, interval);
+    ApplySpellView(spells);
+    UpdateSpellHiding();
+
     if (FollowApparelPreview(interval)) {
         return;
     }
@@ -1600,7 +1738,7 @@ void MenuCamera::Update(float interval)
     // FUCK-RACE's cap, so one long frame can't skip the idle ahead
     interval = std::min(interval, 0.1f);
 
-    // a book opened or put away eases the framing over for it, framed afresh each step as FUCK takes a new area at once
+    // a book opened or put away eases the framing over for it, framed afresh each step
     constexpr float BOOK_PAN_TIME = 0.4f;  // seconds
     if (const float to = readingBook ? 1.0f : 0.0f; bookPan != to) {
         bookPan = to > bookPan ? std::min(bookPan + interval / BOOK_PAN_TIME, to) : std::max(bookPan - interval / BOOK_PAN_TIME, to);
@@ -1721,12 +1859,58 @@ bool MenuCamera::FollowApparelPreview(float interval)
     return false;
 }
 
-// the card and 3D item as the settings hide them, and both while Apparel Preview has a piece on the player, if that's set
+// the card and 3D item as the settings hide them in each menu, both while Apparel Preview has a piece on the player, if that's set, and the
+// magic menu's 3D spell where the spell preview hides it
 void MenuCamera::ApplyItemHiding()
 {
-    const auto& values  = Settings::values;
-    const bool  apparel = previewShowsPlayer && HideApparelPreviewItems();
-    FUCK::SetItemDisplayHidden(apparel || (values.enabled && values.hideItemPreview), apparel || (values.enabled && values.hideItemCard));
+    using FUCK::ItemMenus;
+    const auto& values = Settings::values;
+    const auto  menus  = [&values](bool items, bool magic) {
+        auto hidden = ItemMenus::kNone;
+        if (values.enabled) {
+            hidden |= items ? ItemMenus::kItems : ItemMenus::kNone;
+            hidden |= magic ? ItemMenus::kMagic : ItemMenus::kNone;
+        }
+        return hidden;
+    };
+    auto preview = menus(values.hidePreviewItems, values.hidePreviewMagic);
+    auto card    = menus(values.hideCardItems, values.hideCardMagic);
+    if (previewShowsPlayer && HideApparelPreviewItems()) {
+        preview |= ItemMenus::kItems;
+        card    |= ItemMenus::kItems;
+    }
+    spellPreviewHidden = HidesSpellPreview();
+    if (spellPreviewHidden) {
+        preview |= ItemMenus::kMagic;
+    }
+    FUCK::SetItemDisplayHidden(preview, card);
+}
+
+// too narrow for the magic menu's 3D spell beside the player holding theirs up, so it can be hidden, for the settings panel
+bool MenuCamera::IsNarrowScreen()
+{
+    return IsNarrow();
+}
+
+// the 3D spell's hiding again as what it goes by changes, the screen's shape and Fitting Room included, from the camera's updates and the
+// settings panel
+void MenuCamera::UpdateSpellHiding()
+{
+    if (HidesSpellPreview() == spellPreviewHidden) {
+        return;
+    }
+    ApplyItemHiding();
+    // let go of as one's hovered with nothing held, whose 3D the menu asked for while still hidden, so it's asked for again
+    auto* ui   = RE::UI::GetSingleton();
+    auto  menu = !spellPreviewHidden && ui ? ui->GetMenu<RE::MagicMenu>() : nullptr;
+    if (auto* movie = menu ? menu->uiMovie.get() : nullptr) {
+        RE::GFxValue args[2];
+        args[0] = "UpdateItem3D";
+        movie->CreateArray(&args[1]);
+        RE::GFxValue yes{ true };
+        args[1].PushBack(yes);
+        movie->Invoke("_global.gfx.io.GameDelegate.call", nullptr, args, 2);
+    }
 }
 
 // shows someone else in the same menu: everything goes back, then is set up again, staying in third person between. the first-person cache
@@ -1901,10 +2085,60 @@ void MenuCamera::ApplyUpperBody()
     if (!HasCamera()) {
         return;
     }
-    const bool upper = upperBodyForced || (Settings::values.upperBody && upperBodyAllowed);
+    const bool upper = upperBodyForced || ((Settings::values.upperBody || spellView) && upperBodyAllowed);
     if (upper != upperBodyFramed) {
         FUCK::SetCameraUpperBody(this, upper);
         upperBodyFramed = upper;
+    }
+}
+
+// in the magic menu, framed from the waist up, and with hands down further right (GetFraming), so the spell held up is in view, as
+// SpellHand turns them a little towards it. readied, they're framed as they stand
+void MenuCamera::ApplySpellView(bool magic)
+{
+    // changed with SpellHand's turn and raised arms, which FUCK's pose-following then leaves be as they ease
+    const bool framed   = magic && upperBodyAllowed && !handsReadied;
+    const bool switched = magic != spellView;
+    const bool reframed = framed != spellFramed;
+    spellView           = magic;
+    spellFramed         = framed;
+    spellReadied        = magic && upperBodyAllowed && handsReadied;
+    if (!switched && !reframed) {
+        ApplyUpperBody();
+        return;
+    }
+
+    // with Remember Camera, the view going into the spell preview is kept aside first, and going out it's eased back to, into the
+    // framing as the settings have it now, the subject turned back as they were with Remember Facing, else to face the camera
+    if (FUCK::CameraView kept; switched && magic && remembering && FUCK::GetCameraView(this, kept)) {
+        kept.hasFacing = kept.hasFacing && rememberingFacing;
+        keptView       = kept;
+    }
+    if (switched && !magic && keptView) {
+        FUCK::SetCameraView(this, *keptView);
+        if (!keptView->hasFacing) {
+            FUCK::SetCameraSubjectYaw(this, 0.0f);
+        }
+        keptView.reset();
+        ApplyFraming();
+        return;
+    }
+
+    // the spell's framing is its own, so going in or out of it (the inventory and magic menus switched, Fitting Room over the magic menu,
+    // a weapon drawn or put away in it) frames afresh, eased over from where it is, without the moves made for the last, and a menu
+    // switched to turns the subject back to face the camera, which the spell's turn is from. where the camera's going, without the
+    // moves, rather than where it is
+    ApplyFraming();
+    FUCK::CameraOffsets offsets;
+    if (HasCamera() && !benchPlaced && FUCK::GetCameraOffsets(this, offsets)) {
+        offsets.translate = {};
+        offsets.orbit     = 0.0f;
+        offsets.pitch     = 0.0f;
+        offsets.roll      = 0.0f;
+        FUCK::SetCameraOffsets(this, offsets);
+    }
+    if (switched) {
+        FUCK::SetCameraSubjectYaw(this, 0.0f);
     }
 }
 

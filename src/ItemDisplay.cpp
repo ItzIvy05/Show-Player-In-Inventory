@@ -34,13 +34,13 @@ namespace
         bool  hasCentre    = false;
         float centreOffset = 0.0f;
         float topOffset    = 0.0f;
+        float bottomOffset = 0.0f;
         float width        = 0.0f;
         float parentShift  = 0.0f;
         float parentShiftY = 0.0f;
 
         bool  spotTaken    = false;  // its base noted as the item menus' spot, once the menu's laid out
         bool  onSpot       = false;  // a bench's, put on that spot
-        bool  measuredRequirements = false;  // a bench's requirements measured, once a visit
     };
 
     struct Value
@@ -53,10 +53,22 @@ namespace
     Card card;
 
     float labelBaseX = NAN;  // where the menu put a bench's description
+    bool  requirementsShown = false;  // and whether an item's requirements have taken its place
+
+    // where the menu put them, and where they were last moved to, so they're put back when Auto-Adjustment's turned off
+    struct Moved
+    {
+        bool  valid = false;
+        float baseX = 0.0f;
+        float baseY = 0.0f;
+        float x     = 0.0f;
+        float y     = 0.0f;
+    };
+    Moved requirementsMoved;
     bool  areaRaised = false;  // the rotation area lifted to the top of the menu
 
-    // the card's spot in the item menus as they lay it out, before the offsets, which a bench's card is put on so the sliders place it
-    // the same everywhere
+    // the card's spot in the item menus as they lay it out, before the offsets, which with Auto-Adjustment a bench's card is put on so
+    // it sits, and the sliders place it, the same everywhere
     struct CardSpot
     {
         bool valid    = false;
@@ -186,6 +198,9 @@ namespace
     // positions based on the default ini value, fInventory3DItemPosYWide
     constexpr float AUTO_DEPTH = -500.0f;
 
+    // the magic menu's preview, lower than the item menus', as its spells sit higher, in the game's units
+    constexpr float AUTO_MAGIC_DROP = 4.0f;
+
     struct AutoLayout
     {
         float aspect;
@@ -260,11 +275,11 @@ namespace
     void GetBookTargets(float& outPctX, float& outPctY, float& outScale, float basePctX, float basePctY)
     {
         const auto& values = Settings::values;
-        // a book read with nobody shown (in the world, with Books off) has no character on screen to clear, so Auto-Adjust leaves it where
-        // the game puts it. The sliders are the user's own placement, so they apply to it as they do in an item menu. One read in the world
-        // with Books on is framed before the camera has started, so it doesn't jump over once it has
+        // without Auto-Adjust, where the game puts it. with it, the layout's place, nudged by the sliders. a book read with nobody shown
+        // (in the world, with Books off) has no character on screen to clear, so it's nudged from where the game puts it. One read in the
+        // world with Books on is framed before the camera has started, so it doesn't jump over once it has
         const bool framed = MenuCamera::GetSingleton()->IsActive() || values.showBooks;
-        if (!values.enabled || (!framed && values.autoAdjustBook)) {
+        if (!values.enabled || !values.autoAdjustBook) {
             outPctX  = basePctX;
             outPctY  = basePctY;
             outScale = 1.0f;
@@ -272,34 +287,16 @@ namespace
         }
         const float aspect = Aspect();
         const float width  = visibleWidth > 0.0f ? visibleWidth : 720.0f * (aspect > 0.0f ? aspect : 16.0f / 9.0f);
-        if (values.autoAdjustBook) {
-            const auto spot = AutoBookSpot();
-            outPctX  = width > 0.0f ? basePctX + spot.x / width : basePctX;
-            outPctY  = basePctY;
-            outScale = spot.scale;
-            return;
-        }
-        outPctX  = width > 0.0f ? std::clamp(basePctX + values.bookX / width, 0.0f, 1.0f) : basePctX;
+        const auto  spot   = framed ? AutoBookSpot() : BookSpot{ 0.0f, 1.0f };
+        outPctX  = width > 0.0f ? std::clamp(basePctX + (spot.x + values.bookX) / width, 0.0f, 1.0f) : basePctX;
         outPctY  = std::clamp(basePctY - values.bookY / 720.0f, 0.05f, 0.95f);
-        outScale = BookScale();
+        outScale = spot.scale * BookScale();
     }
 
     bool IsAutoAdjust()
     {
         const auto& values = Settings::values;
         return menuLayout == Layout::kStock ? values.autoAdjust : menuLayout == Layout::kOwn && values.autoAdjustOwn;
-    }
-
-    bool IsCardSet()
-    {
-        const auto& values = Settings::values;
-        return IsAutoAdjust() || values.itemCardX != 0.0f || values.itemCardY != 0.0f || values.itemCardScale != 1.0f;
-    }
-
-    bool IsPreviewSet()
-    {
-        const auto& values = Settings::values;
-        return IsAutoAdjust() || values.itemPreviewX != 0.0f || values.itemPreviewY != 0.0f || values.itemPreviewScale != 1.0f;
     }
 
     bool IsCraftingMenu(RE::GFxMovieView* view)
@@ -324,13 +321,15 @@ namespace
         return view->GetVariable(&root, "_root") && GetBoundsIn(clip, root, out);
     }
 
-    // how far a clip's parent shifts it across the menu
-    bool GetParentShift(RE::GFxMovieView* view, RE::GFxValue& clip, float& shift, Rect* inParent = nullptr, float* shiftY = nullptr)
+    // how far a clip's parent shifts it across the menu. its bounds, or those of a part of it (shape) in its parent's space
+    bool GetParentShift(RE::GFxMovieView* view, RE::GFxValue& clip, float& shift, Rect* inParent = nullptr, float* shiftY = nullptr,
+        RE::GFxValue* shape = nullptr)
     {
         RE::GFxValue parent;
         Rect onMenu;
         Rect local;
-        if (!clip.GetMember("_parent", &parent) || !parent.IsDisplayObject() || !GetBounds(view, clip, onMenu) || !GetBoundsIn(clip, parent, local)) {
+        auto& of = shape ? *shape : clip;
+        if (!clip.GetMember("_parent", &parent) || !parent.IsDisplayObject() || !GetBounds(view, of, onMenu) || !GetBoundsIn(of, parent, local)) {
             return false;
         }
         shift = onMenu.left - local.left;
@@ -427,6 +426,9 @@ namespace
 
     // a layout that moves the card left of the screen's middle, or shrinks it well down, has its own place for it
     constexpr float STOCK_CARD_WIDTH = 428.5f;
+
+    // with Auto-Adjustment, the room left between the card and the bar along the bottom, in the movie's pixels
+    constexpr float AUTO_CARD_BAR_GAP = 32.0f;
     constexpr float SMALLEST_CARD    = 0.6f;  // of the stock card's width
 
     Layout CheckLayout(RE::GFxMovieView* view)
@@ -493,46 +495,6 @@ namespace
         }
     }
 
-    // at a bench once it's laid out, notes how far below the card's top its requirements reach (the "Requires:" line), as a share of
-    // the card's width. once a visit, from the card's measured shape
-    void NoteRequirements(RE::GFxMovieView* view, float y, float scale)
-    {
-        RE::GFxValue clip;
-        RE::GFxValue::DisplayInfo info;
-        Rect requirements;
-        if (!view->GetVariable(&clip, "_root.Menu.ItemInfoHolder.AdditionalDescriptionHolder") || !clip.IsDisplayObject()) {
-            return;
-        }
-        clip.GetDisplayInfo(&info);
-        const float top   = card.parentShiftY + y + card.topOffset * scale;
-        const float width = card.width * scale * stretch;
-        if (!info.GetVisible() || width <= 0.0f || !GetBounds(view, clip, requirements)) {
-            return;
-        }
-        card.measuredRequirements = true;
-        auto& limit = Settings::values.bottomLimit;
-        if (const float now = (requirements.bottom - top) / width; std::abs(now - limit) > 0.01f) {
-            limit = now;
-            Settings::Save();
-        }
-    }
-
-    // lifts the card where a bench's requirements under it would go off the bottom of the screen, in every menu, so the card sits at the
-    // same height everywhere
-    void LiftForRequirements(RE::GFxMovieView* view, float& toY, float toScale)
-    {
-        const float limit = Settings::values.bottomLimit;
-        Rect visible;
-        if (limit <= 0.0f || !card.hasCentre || !GetVisible(view, visible)) {
-            return;
-        }
-        const float top    = card.parentShiftY + toY + card.topOffset * toScale;
-        const float bottom = top + limit * card.width * toScale * stretch;
-        if (bottom > visible.bottom) {
-            toY -= bottom - visible.bottom;
-        }
-    }
-
     // moreHUD Inventory Edition's overlay container scales when the card's scale changes, and its bounds are kept aligned to the card's
     // centre and top because MoreHUD IE can reposition its child clips inside _root.AHZItemCardContainer to match itemCard's stage position
     void ScaleMoreHUD(RE::GFxMovieView* view, float scaleBy)
@@ -580,7 +542,7 @@ namespace
     }
 
     // a bench's description, moved by its offset from where the menu put it, or with Auto-Adjustment centred over the card, which goes to
-    // the layout's middle
+    // the layout's middle, and with it the item's requirements put in its place
     void PlaceMenuDescription(RE::GFxMovieView* view, bool settled)
     {
         RE::GFxValue clip;
@@ -597,16 +559,71 @@ namespace
         }
         if (std::isnan(labelBaseX)) {
             labelBaseX = x;
-            clip.SetMember("_visible", true);
         }
 
-        float toX = labelBaseX + Settings::values.benchLabelX / stretch;
+        float toX = labelBaseX;
         if (Rect visible, bounds; IsAutoAdjust() && GetVisible(view, visible) && GetBounds(view, clip, bounds)) {
             const float middle = (visible.left + visible.right) * 0.5f + GetAutoLayout().cardX / stretch;
-            toX = x + middle - (bounds.left + bounds.right) * 0.5f;
+            toX = x + middle - (bounds.left + bounds.right) * 0.5f + Settings::values.benchLabelX / stretch;
         }
         if (std::abs(toX - x) > 0.5f) {
             clip.SetMember("_x", toX);
+        }
+
+        // with Auto-Adjustment, once an item's highlighted, its requirements take the description's place, so the card can sit where it
+        // does in the item menus at every bench, rather than each theme lifting it clear of the requirements under it to its own height
+        RE::GFxValue              requirements;
+        RE::GFxValue::DisplayInfo info;
+        float                     atX;
+        float                     atY;
+        if (!view->GetVariable(&requirements, "_root.Menu.ItemInfoHolder.AdditionalDescriptionHolder") || !requirements.IsDisplayObject() ||
+            !GetNumber(requirements, "_x", atX) || !GetNumber(requirements, "_y", atY)) {
+            clip.SetMember("_visible", true);
+            return;
+        }
+        requirements.GetDisplayInfo(&info);
+
+        // where the menu put them, unless they're still where they were moved to, which with Auto-Adjustment off they're put back from
+        auto& moved = requirementsMoved;
+        if (moved.valid && (atX != moved.x || atY != moved.y)) {
+            moved = {};
+        }
+        if (!IsAutoAdjust()) {
+            if (moved.valid) {
+                requirements.SetMember("_x", moved.baseX);
+                requirements.SetMember("_y", moved.baseY);
+                moved = {};
+            }
+            requirementsShown = false;
+            clip.SetMember("_visible", true);
+            return;
+        }
+        requirementsShown |= info.GetVisible();
+        clip.SetMember("_visible", !requirementsShown);
+        if (!requirementsShown || !info.GetVisible()) {
+            return;
+        }
+
+        // moved by however far its middle and top are from the description's on the menu, in its parent's units
+        RE::GFxValue parent;
+        Rect         spot;
+        Rect         now;
+        Rect         local;
+        if (!GetBounds(view, clip, spot) || !GetBounds(view, requirements, now) || !requirements.GetMember("_parent", &parent) ||
+            !GetBoundsIn(requirements, parent, local) || now.right <= now.left || now.bottom <= now.top) {
+            return;
+        }
+        const float byX = (spot.left + spot.right - now.left - now.right) * 0.5f;
+        const float byY = spot.top - now.top;
+        if (std::abs(byX) > 0.5f || std::abs(byY) > 0.5f) {
+            if (!moved.valid) {
+                moved = { true, atX, atY };
+            }
+            requirements.SetMember("_x", atX + byX * (local.right - local.left) / (now.right - now.left));
+            requirements.SetMember("_y", atY + byY * (local.bottom - local.top) / (now.bottom - now.top));
+            // as Flash keeps them, rounded to its twips, so the next frame finds them unchanged
+            GetNumber(requirements, "_x", moved.x);
+            GetNumber(requirements, "_y", moved.y);
         }
     }
 
@@ -625,16 +642,22 @@ namespace
         }
         const float squash = scaleX / scale;
 
+        // a bench's card is measured by the card itself, not its holder, which holds its requirements too, put above or below it
+        RE::GFxValue shape = clip;
+        if (IsCraftingMenu(view) && !(view->GetVariable(&shape, "_root.Menu.ItemInfoHolder.ItemInfo") && shape.IsDisplayObject())) {
+            shape = clip;
+        }
+
         // a bench's card is put on the item menus' spot, sized to match on screen. this is done again once the menu's laid out, because
         // a stretched menu may only know its stretch by then
         const auto putOnSpot = [&] {
             float left;
             float top;
             float right;
-            if (card.onSpot || !IsCraftingMenu(view) || !GetBounds(view, clip, left, top, right)) {
+            if (card.onSpot || !IsCraftingMenu(view) || !GetBounds(view, shape, left, top, right)) {
                 return;
             }
-            if (LoadSpots(); itemMenuCard.valid && IsCardSet()) {
+            if (LoadSpots(); itemMenuCard.valid && IsAutoAdjust()) {
                 const float by   = itemMenuCard.width / ((right - left) * stretch);
                 const float spot = STAGE_MIDDLE + (itemMenuCard.centreX - itemMenuCard.width * 0.5f - STAGE_MIDDLE) / stretch;
                 card.baseScale = scale * by;
@@ -646,10 +669,11 @@ namespace
 
         // the card's shape (see Card), from its bounds now
         const auto measure = [&] {
-            if (Rect local; GetParentShift(view, clip, card.parentShift, &local, &card.parentShiftY)) {
+            if (Rect local; GetParentShift(view, clip, card.parentShift, &local, &card.parentShiftY, &shape)) {
                 card.hasCentre    = true;
                 card.centreOffset = ((local.left + local.right) * 0.5f - x) / scale;
                 card.topOffset    = (local.top - y) / scale;
+                card.bottomOffset = (local.bottom - y) / scale;
                 card.width        = (local.right - local.left) / scale;
             }
         };
@@ -683,24 +707,33 @@ namespace
             }
         }
 
-        // positive is right and up. with Auto-Adjustment, the card keeps the menu's height and size, and the layout places it across
+        // without Auto-Adjustment, where the menu puts it. with it, the layout places it across, and the sliders nudge it from there,
+        // positive right and up
         const auto& values = Settings::values;
-        float toScale = card.baseScale * CardScale();
-        float toX     = card.baseX + values.itemCardX / stretch;
-        float toY     = card.baseY - values.itemCardY;
+        float toScale = card.baseScale;
+        float toX     = card.baseX;
+        float toY     = card.baseY;
         if (IsAutoAdjust()) {
-            toScale = card.baseScale;
-            toX     = card.baseX;
-            toY     = card.baseY;
+            toScale = card.baseScale * CardScale();
+
+            // brought down to just above the bar along the bottom, where a theme (vanilla's) sits it well above, leaving more of the player
+            // in view, the item menus' bar or a bench's. never up, where one sits it lower already
+            for (const char* path : { "_root.Menu_mc.bottomBar", "_root.Menu.BottomBarInfo" }) {
+                RE::GFxValue bar;
+                Rect         under;
+                if (card.hasCentre && view->GetVariable(&bar, path) && bar.IsDisplayObject() && GetBounds(view, bar, under)) {
+                    const float bottom = card.parentShiftY + toY + card.bottomOffset * toScale;
+                    toY += std::max(under.top - AUTO_CARD_BAR_GAP - bottom, 0.0f);
+                    break;
+                }
+            }
             if (Rect visible; card.hasCentre && GetVisible(view, visible)) {
                 const float middle = (visible.left + visible.right) * 0.5f + GetAutoLayout().cardX / stretch;
                 toX = middle - card.parentShift - card.centreOffset * toScale;
             }
+            toX += values.itemCardX / stretch;
+            toY -= values.itemCardY;
         }
-        if (card.spotTaken && !card.measuredRequirements && card.hasCentre && IsCraftingMenu(view)) {
-            NoteRequirements(view, y, scale);
-        }
-        LiftForRequirements(view, toY, toScale);
 
         if (std::abs(toX - x) < 0.06f && std::abs(toY - y) < 0.06f && std::abs(toScale - scale) < 0.01f) {
             AlignMoreHUD(view);
@@ -792,18 +825,20 @@ namespace
 
     void UpdatePreview()
     {
-        // positive is right and up, and a lower x is further right. with Auto-Adjustment, the layout's values are used instead
+        // with Auto-Adjustment, the layout's place, nudged by the sliders, positive right and up (a lower x is further right). without
+        // it, where the menu puts it
         const auto& values  = Settings::values;
         const float offsetX = -values.itemPreviewX / PIXELS_PER_UNIT;
         const float offsetZ = values.itemPreviewY / PIXELS_PER_UNIT;
         const bool  forced  = IsAutoAdjust();
         const auto  layout  = GetAutoLayout();
+        const float drop    = RE::UI::GetSingleton()->IsMenuOpen(RE::MagicMenu::MENU_NAME) ? AUTO_MAGIC_DROP : 0.0f;
         const auto  to = [&](Axis axis) {
             return [&, axis](float base) {
                 if (forced) {
-                    return axis == kX ? AutoPreviewX(layout) : axis == kZ ? layout.previewZ : layout.previewScale;
+                    return axis == kX ? AutoPreviewX(layout) + offsetX : axis == kZ ? layout.previewZ - drop + offsetZ : layout.previewScale * PreviewScale();
                 }
-                return axis == kX ? base + offsetX : axis == kZ ? base + offsetZ : base * PreviewScale();
+                return base;
             };
         };
 
@@ -844,7 +879,7 @@ namespace
         const RE::NiPoint3 from = manager->itemPos;
         const float scale = manager->itemScale;
         bool changed = false;
-        if (IsPreviewSet()) {
+        if (IsAutoAdjust()) {
             const auto onInventory = [&](Value& value, float current, const PreviewSetting& setting) {
                 if (!value.valid || current != value.last) {
                     value = { true, setting.value.base, current };
@@ -909,6 +944,11 @@ namespace ItemDisplay
     bool& AutoAdjustSetting()
     {
         return itemLayout == Layout::kStock ? Settings::values.autoAdjust : Settings::values.autoAdjustOwn;
+    }
+
+    bool IsAutoAdjusted()
+    {
+        return IsAutoAdjust();
     }
 
     void UpdateBook()
@@ -1012,6 +1052,8 @@ namespace ItemDisplay
             ready = false;
             card = {};
             labelBaseX = NAN;
+            requirementsShown = false;
+            requirementsMoved = {};
             areaRaised = false;
             menuLayout = Layout::kUnknown;
         }

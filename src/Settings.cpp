@@ -12,6 +12,8 @@ namespace
         { "bAnimateCharacter", &Settings::Values::animateCharacter },
         { "bSeparatePose",     &Settings::Values::separatePose },
         { "bTurnCharacter",    &Settings::Values::turnCharacter },
+        { "bRememberCamera",   &Settings::Values::rememberCamera },
+        { "bRememberFacing",   &Settings::Values::rememberFacing },
         { "bHideObstructions", &Settings::Values::hideObstructions },
         { "bSneakVignette",    &Settings::Values::sneakVignette },
         { "bUpperBody",        &Settings::Values::upperBody },
@@ -29,6 +31,7 @@ namespace
         { "bShowCrafting",     &Settings::Values::showCrafting },
         { "bShowInCombat",     &Settings::Values::showInCombat },
         { "bTurnOnStop",       &Settings::Values::turnOnStop },
+        { "bPreviewSpell",     &Settings::Values::previewSpell },
         { "fItemCardX",        &Settings::Values::itemCardX },
         { "fItemCardY",        &Settings::Values::itemCardY },
         { "fItemCardScale",    &Settings::Values::itemCardScale },
@@ -43,8 +46,11 @@ namespace
         { "bAutoAdjust",       &Settings::Values::autoAdjust },
         { "bAutoAdjustOwn",    &Settings::Values::autoAdjustOwn },
         { "bHideAppPrevItems", &Settings::Values::hideAppPrevItems },
-        { "bHideItemCard",     &Settings::Values::hideItemCard },
-        { "bHideItemPreview",  &Settings::Values::hideItemPreview },
+        { "bHideSpell3D",      &Settings::Values::hideSpell3D },
+        { "bHideCardItems",    &Settings::Values::hideCardItems },
+        { "bHideCardMagic",    &Settings::Values::hideCardMagic },
+        { "bHide3DItems",      &Settings::Values::hidePreviewItems },
+        { "bHide3DMagic",      &Settings::Values::hidePreviewMagic },
         { "fFrameShift",       &Settings::Values::frameShift },
         { "fFrameShiftY",      &Settings::Values::frameShiftY },
         { "fStartFov",         &Settings::Values::startFov },
@@ -53,7 +59,6 @@ namespace
         { "fCardSpotX",        &Settings::Values::cardSpotX },
         { "fCardSpotTop",      &Settings::Values::cardSpotTop },
         { "fCardSpotWidth",    &Settings::Values::cardSpotWidth },
-        { "fBottomLimit",      &Settings::Values::bottomLimit },
         { "iVersion",          &Settings::Values::version },
     } };
 
@@ -68,7 +73,7 @@ namespace Settings
 {
     void SetDefaults()
     {
-        // the tutorial has been seen either way, and the version, the item menus' spots and the bench's requirements stay
+        // the tutorial has been seen either way, and the version and the item menus' spots stay
         const Values kept = values;
         values = {};
         values.version        = VERSION;
@@ -77,7 +82,31 @@ namespace Settings
         values.cardSpotX      = kept.cardSpotX;
         values.cardSpotTop    = kept.cardSpotTop;
         values.cardSpotWidth  = kept.cardSpotWidth;
-        values.bottomLimit    = kept.bottomLimit;
+    }
+
+    // the card and 3D item hidden in every menu at once, from before each menu had its own
+    void LoadItemHiding()
+    {
+        bool found = false;
+        GetINI().Load([&found](CSimpleIniA& ini) {
+            found = ini.GetValue(SECTION, "bHideItemCard") || ini.GetValue(SECTION, "bHideItemPreview");
+        });
+        if (!found) {
+            return;
+        }
+
+        GetINI().Save([](CSimpleIniA& ini) {
+            const auto take = [&ini](const char* key, bool& items, bool& magic) {
+                if (ini.GetBoolValue(SECTION, key, false)) {
+                    items = true;
+                    magic = true;
+                }
+                ini.Delete(SECTION, key);
+            };
+            take("bHideItemCard", values.hideCardItems, values.hideCardMagic);
+            take("bHideItemPreview", values.hidePreviewItems, values.hidePreviewMagic);
+        });
+        Save();
     }
 
     // settings from an older version are cleared
@@ -85,6 +114,7 @@ namespace Settings
     {
         GetINI().Load(FIELDS, values);
         if (values.version >= VERSION) {
+            LoadItemHiding();
             return;
         }
 

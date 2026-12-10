@@ -19,9 +19,12 @@ public:
     void        ApplyFraming();
     void        SetReadingBook(bool reading);
     void        ApplyUpperBody();
+    void        ApplySpellView(bool magic);
     void        ApplyStartView();
     void        ApplyAnimation();
     void        ApplyItemHiding();
+    void        UpdateSpellHiding();
+    static bool IsNarrowScreen();
     void        OnPerspectiveUpdate(bool firstPerson);
     void        SetCacheFrozen(bool frozen);
     
@@ -68,7 +71,12 @@ private:
     bool  upperBodyForced   = false;  // framed from the waist up whatever the setting (a merchant, a desk)
     bool  upperBodyAllowed  = false;  // and whether the setting can have it here (not a dragon, Apparel Preview or a bench)
     bool  upperBodyFramed   = false;  // what the session's framing takes in now
+    bool  spellView         = false;  // the magic menu's spell preview, framed from the waist up and to the side
+    bool  handsReadied      = false;  // a weapon or spell out, settled (Update)
+    float readiedChangeFor  = 0.0f;
     int   tutorialFrames    = 0;
+
+    std::chrono::steady_clock::time_point lastUpdate;  // so it runs once a frame (Update)
 
     std::vector<RE::NiPointer<RE::NiAVObject>> hiddenParts;  // and the parts of them hidden here, to show again
 

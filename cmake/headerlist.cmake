@@ -12,5 +12,6 @@ set(headers ${headers}
 	src/PCH.h
 	src/Settings.h
 	src/SettingsUI.h
+	src/SpellHand.h
 	src/ViewSwitchFix.h
 )
