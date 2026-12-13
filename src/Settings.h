@@ -12,6 +12,8 @@ namespace Settings
         bool animateCharacter  = true;
         bool separatePose      = false;  // a graph of their own in menus, so the world one carries on after (see MenuPose)
         bool turnCharacter     = false;
+        bool rememberCamera    = false;  // the inventory and magic menus open on the camera as last left
+        bool rememberFacing    = false;  // and with the character turned as they were
         bool hideObstructions  = true;
         bool sneakVignette     = true;
         bool upperBody         = false;
@@ -31,6 +33,7 @@ namespace Settings
         bool showCrafting      = true;
         bool showInCombat      = true;  // in any of them while in combat
         bool turnOnStop        = true;
+        bool previewSpell      = true;  // in the magic menu, the hovered spell held in the character's hand
 
         // the item card, 3D item preview, and open 3D book, in the movie's pixels (positive right and up) and as a scale, 0 and 1 leaving them as they are
         float itemCardX        = 0.0f;
@@ -57,25 +60,25 @@ namespace Settings
         // the open 3D book is moved away from the player when reading from an item menu
         bool autoAdjustBook    = true;
 
-        // the card and 3D item are placed and sized for the screen's shape, ignoring their sliders
+        // the card and 3D item are placed and sized for the screen's shape, which their sliders nudge them from
         bool autoAdjust        = true;
         bool autoAdjustOwn     = false;  // on themed layouts
+        bool hideSpell3D       = true;   // and with it, the magic menu's 3D spell while the player holds it up, on a narrow screen
 
         // with Apparel Preview, the card and 3D item are hidden while a piece is previewed on the player
         bool hideAppPrevItems  = false;
 
-        // the item card and 3D item kept hidden in every item menu
-        bool hideItemCard      = false;
-        bool hideItemPreview   = false;
+        // the item card and 3D item kept hidden, in the inventory (and the other item menus), and the magic menu
+        bool hideCardItems     = false;
+        bool hideCardMagic     = false;
+        bool hidePreviewItems  = false;
+        bool hidePreviewMagic  = false;
 
         // the item menus' card spot as last laid out, on a screen of this shape, for a bench opened before any item menu
         float spotAspect       = 0.0f;
         float cardSpotX        = 0.0f;
         float cardSpotTop      = 0.0f;
         float cardSpotWidth    = 0.0f;
-
-        // how far below the card's top a bench's requirements reach, as a share of the card's width, measured at the last bench
-        float bottomLimit      = 0.0f;
 
         int version = 0;  // the settings' version, see VERSION in Settings.cpp
     };

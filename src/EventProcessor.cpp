@@ -56,6 +56,11 @@ void EventProcessor::Register()
             OnMenu(menuName, opening);
         }
     });
+    windowListener = FUCK::WindowEventListener([this](const char* pluginName, const char* windowId, bool opening) {
+        if (pluginName && windowId && std::string_view(pluginName) == "Fitting Room" && std::string_view(windowId) == "OutfitSlotsEditor") {
+            fittingRoomOpen = opening;
+        }
+    });
 }
 
 void EventProcessor::OnMenu(std::string_view menuName, bool opening)
@@ -130,6 +135,7 @@ void EventProcessor::StopAfter(std::uint32_t generation, int frames)
 
         MenuCamera::GetSingleton()->Stop();
         MenuCamera::GetSingleton()->SetCacheFrozen(tweenOpen);
+        MenuCamera::GetSingleton()->UpdateSpellHiding();
     });
 }
 
@@ -146,4 +152,7 @@ void EventProcessor::ApplyLiveSettings()
         MenuCamera::GetSingleton()->Stop();
         RestoreVanillaMenuBlur();
     }
+
+    // the 3D spell back where nobody's shown after all
+    MenuCamera::GetSingleton()->UpdateSpellHiding();
 }

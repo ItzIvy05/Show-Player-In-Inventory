@@ -11,4 +11,7 @@ namespace ItemDisplay
 
     // the Auto-Adjustment setting for the last item menu's layout
     [[nodiscard]] bool& AutoAdjustSetting();
+
+    // whether Auto-Adjustment's on for the item menu shown now, by its layout
+    [[nodiscard]] bool IsAutoAdjusted();
 }
