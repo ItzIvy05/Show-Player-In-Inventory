@@ -270,9 +270,7 @@ namespace
         return false;
     }
 
-    // other plugins' sinks for the world graph's events, which a fresh graph is built without. the game's own are left to the build,
-    // which adds what it needs, as some go with the graph torn down
-    std::vector<GraphSink*> PluginSinks(const ManagerPtr& manager)
+    bool InGame(std::uintptr_t address)
     {
         static const auto game = [] {
             const auto  base = reinterpret_cast<std::uintptr_t>(::GetModuleHandleW(nullptr));
@@ -280,6 +278,13 @@ namespace
             const auto* nt   = reinterpret_cast<const IMAGE_NT_HEADERS64*>(base + dos->e_lfanew);
             return std::pair{ base, base + nt->OptionalHeader.SizeOfImage };
         }();
+        return address >= game.first && address < game.second;
+    }
+
+    // other plugins' sinks for the world graph's events, which a fresh graph is built without. the game's own are left to the build,
+    // which adds what it needs, as some go with the graph torn down
+    std::vector<GraphSink*> PluginSinks(const ManagerPtr& manager)
+    {
         std::vector<GraphSink*> sinks;
         if (!manager) {
             return sinks;
@@ -291,8 +296,7 @@ namespace
             const RE::BSTEventSource<RE::BSAnimationGraphEvent>* source = graph.get();
             for (auto* sink : source->sinks) {
                 // the game's by where its class's vtable is
-                const auto vtable = sink ? *reinterpret_cast<const std::uintptr_t*>(sink) : 0;
-                if (sink && (vtable < game.first || vtable >= game.second) && std::ranges::find(sinks, sink) == sinks.end()) {
+                if (sink && !InGame(*reinterpret_cast<const std::uintptr_t*>(sink)) && std::ranges::find(sinks, sink) == sinks.end()) {
                     sinks.push_back(sink);
                 }
             }
@@ -343,6 +347,39 @@ namespace
         return true;
     }
 
+    // the use of a potion, food or ingredient, which another plugin can have taken over to play it on the player's graph, listening for
+    // its events there. on the stand-in that's lost as the menu closes, so the item's never used and the next can't be, so the world
+    // graph's put back first. only where a plugin has the call, as the swap shows in the pose. hooked as the first menu opens, so it's
+    // ahead of theirs, made as the game loaded
+    struct UseItemHook
+    {
+        static void Use(RE::ActorEquipManager* a_self, RE::Actor* a_actor, RE::TESBoundObject* a_object, std::uint64_t a_unk)
+        {
+            const bool consumed = a_object && (a_object->Is(RE::FormType::AlchemyItem) || a_object->Is(RE::FormType::Ingredient));
+            if (active && !stepping && taken && consumed && a_actor && a_actor->IsPlayerRef()) {
+                MenuPose::End();
+            }
+            _Use(a_self, a_actor, a_object, a_unk);
+        }
+
+        static void Install()
+        {
+            static bool installed = false;
+            if (std::exchange(installed, true)) {
+                return;
+            }
+            REL::Relocation<std::uintptr_t> site{ RELOCATION_ID(37938, 38894), REL::VariantOffset(0xE5, 0x170, 0xE5) };
+            if (*reinterpret_cast<const std::uint8_t*>(site.address()) != 0xE8) {
+                return;
+            }
+            _Use  = SKSE::GetTrampoline().write_call<5>(site.address(), Use);
+            taken = !InGame(_Use.address());
+        }
+
+        static inline REL::Relocation<decltype(Use)> _Use;
+        static inline bool                           taken = false;  // another plugin's on the call
+    };
+
     // at the top of the player's update, which only runs with the world running
     struct PlayerUpdateHook
     {
@@ -375,6 +412,7 @@ namespace MenuPose
         if (active || !Settings::values.separatePose) {
             return;
         }
+        UseItemHook::Install();
         auto* player     = RE::PlayerCharacter::GetSingleton();
         auto* middleHigh = MiddleHigh(player);
         auto* current3D  = player ? player->Get3D() : nullptr;
