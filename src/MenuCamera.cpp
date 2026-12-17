@@ -1220,6 +1220,7 @@ void MenuCamera::Start(std::string_view menuName)
 
     playerAngleX = player->GetAngleX();
     playerAngleZ = player->GetAngleZ();
+    endAngleZ    = playerAngleZ;
     shownMenu = menuName;
 
     // in a follower's inventory the follower is shown instead, through the player's camera, as is whoever's given a gift, in barter the
@@ -1639,6 +1640,20 @@ void MenuCamera::Stop()
     auto* player = RE::PlayerCharacter::GetSingleton();
     auto* camera = RE::PlayerCamera::GetSingleton();
 
+    // back in first person the view is their heading, so it comes back as the third-person camera would: still walking, the way the
+    // menu's view looked (FUCK leaves the game camera looking that way), so the direction held carries on, otherwise as before the menu
+    std::optional<float> firstPersonYaw;
+    if (restoreFirstPerson && !restarting) {
+        const auto* controls = RE::PlayerControls::GetSingleton();
+        const bool  moving   = controls && controls->data.moveInputVec.Length() >= 0.01f;
+        const auto* state    = camera->currentState.get();
+        if (moving && state && state->id == RE::CameraState::kThirdPerson) {
+            firstPersonYaw = player->GetAngleZ() + static_cast<const RE::ThirdPersonState*>(state)->freeRotation.x;
+        } else {
+            firstPersonYaw = playerAngleZ;
+        }
+    }
+
     // not between the merchant and the player on a restart, which goes straight back to third person, nor from the furniture camera,
     // which was never left
     if (!restarting) {
@@ -1679,7 +1694,7 @@ void MenuCamera::Stop()
     if (pitchLevelled) {
         player->data.angle.x = playerAngleX;
     }
-    player->data.angle.z = playerAngleZ;
+    player->data.angle.z = firstPersonYaw.value_or(endAngleZ);
 
     camera->worldFOV = worldFOV;
     camera->Update();
@@ -1721,6 +1736,12 @@ void MenuCamera::Update(float interval)
     }
 
     const bool paused = RE::UI::GetSingleton()->GameIsPaused();
+
+    // turning them to face the camera, or the player turning them, is undone as the menu closes, but where they walked to is kept
+    const auto* controls = RE::PlayerControls::GetSingleton();
+    if (!paused && controls && controls->data.moveInputVec.Length() >= 0.01f) {
+        endAngleZ = RE::PlayerCharacter::GetSingleton()->GetAngleZ();
+    }
 
     // The view stays behind someone moving as the menu opens. In an unpaused menu, turn them to face it once they stop.
     if (turnOnStop && (!Settings::values.turnOnStop || paused)) {
