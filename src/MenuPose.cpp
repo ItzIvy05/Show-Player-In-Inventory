@@ -200,8 +200,6 @@ namespace
                 finishedSheathe = true;
             }
             drawnAtOpen = toDrawn && done;
-            logger::info("[MenuPose] opened mid-{}, played out on the stand-in ({}).", toDrawn ? "draw" : "sheathe",
-                         done ? "done" : "didn't finish");
             return;
         }
         if (!drawnAtOpen) {
@@ -218,9 +216,7 @@ namespace
     {
         auto* state = player->AsActorState();
         if (drawnAtOpen && state && state->GetWeaponState() != RE::WEAPON_STATE::kDrawn) {
-            const bool back = StepTo(player, true);
-            logger::info("[MenuPose] weapon put away in the menu, drawn again before the world graph went back ({}).",
-                         back ? "done" : "didn't finish");
+            StepTo(player, true);
         }
     }
 
@@ -456,7 +452,6 @@ namespace MenuPose
         MatchSneak(player, standInSneaking);
         MatchWeapon(player);
         Hold();
-        logger::info("[MenuPose] in, {}, {} stand-in.", menuName, kept ? "kept" : "new");
     }
 
     void End()
@@ -491,7 +486,6 @@ namespace MenuPose
             standIn3D       = nullptr;
             drawnAtOpen     = false;
             finishedSheathe = false;
-            logger::info("[MenuPose] out, {} in the menu, so the world got a fresh graph.", rebuilt ? "the player's 3D was rebuilt" : "gear changed");
             return;
         }
 
@@ -515,7 +509,6 @@ namespace MenuPose
             drawnAtOpen     = false;
             finishedSheathe = false;
         }
-        logger::info("[MenuPose] out.");
     }
 
     // held still and at a speed of 0, so the camera's turn reads them as stopped. no graph reads it: the world's is parked and the
