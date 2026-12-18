@@ -311,6 +311,37 @@ namespace
         worldSinks.clear();
     }
 
+    // only the installed manager hears a perspective switch, which toggles its active graph (third or first person) and moves the sinks
+    // that pass its events on. out of step, furniture waits on its animation for good
+    void MatchActiveGraph(const ManagerPtr& manager, const ManagerPtr& like)
+    {
+        if (!manager || !like || manager->graphs.size() != like->graphs.size()) {
+            return;
+        }
+        auto&      data = manager->GetRuntimeData();
+        const auto from = data.activeGraph;
+        const auto to   = like->GetRuntimeData().activeGraph;
+        if (from == to || from >= manager->graphs.size() || to >= manager->graphs.size() || !manager->graphs[from] ||
+            !manager->graphs[to] || !like->graphs[to]) {
+            return;
+        }
+
+        std::vector<GraphSink*> carried{ manager.get() };
+        const RE::BSTEventSource<RE::BSAnimationGraphEvent>* shown = like->graphs[to].get();
+        for (auto* sink : shown->sinks) {
+            if (sink && sink != static_cast<GraphSink*>(like.get()) && InGame(*reinterpret_cast<const std::uintptr_t*>(sink))) {
+                carried.push_back(sink);
+            }
+        }
+        RE::BSTEventSource<RE::BSAnimationGraphEvent>* off = manager->graphs[from].get();
+        RE::BSTEventSource<RE::BSAnimationGraphEvent>* on  = manager->graphs[to].get();
+        for (auto* sink : carried) {
+            off->RemoveEventSink(sink);
+            on->AddEventSink(sink);
+        }
+        data.activeGraph = to;
+    }
+
     // the stand-in followed the equips, so its hand state goes into a fresh world graph, and a weapon that's out is drawn on it
     bool Rebuild(RE::PlayerCharacter* player, RE::MiddleHighProcessData* middleHigh)
     {
@@ -427,6 +458,7 @@ namespace MenuPose
         if (kept) {
             static REL::Relocation<Install_t> install{ INSTALL };
             install(holder, standIn);
+            MatchActiveGraph(standIn, world);
         } else {
             standIn.reset();
             // off by hand, as the engine's own null path tears the old manager down, and it has to come back as caught
@@ -489,6 +521,7 @@ namespace MenuPose
             return;
         }
 
+        MatchActiveGraph(world, standIn);
         auto* holder = static_cast<RE::IAnimationGraphManagerHolder*>(player);
         static REL::Relocation<Install_t> install{ INSTALL };
         if (!install(holder, world) || middleHigh->animationGraphManager != world) {
