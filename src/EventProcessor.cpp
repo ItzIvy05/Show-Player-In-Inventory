@@ -79,9 +79,10 @@ void EventProcessor::OnMenu(std::string_view menuName, bool opening)
         QueueVanillaMenuBlurClear();
     }
 
-    // before the camera starts for one read in the world, so it's framed for the book from the first frame
+    // before the camera starts for one read in the world, so it's framed for the book from the first frame. with Books off, nothing makes
+    // room for it, read in the world or from a menu
     if (menuName == RE::BookMenu::MENU_NAME) {
-        MenuCamera::GetSingleton()->SetReadingBook(opening);
+        MenuCamera::GetSingleton()->SetReadingBook(opening && Settings::values.showBooks);
     }
 
     // every menu it could show the player in, ticked or not, so ticking or unticking it there takes effect at once

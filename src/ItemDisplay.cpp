@@ -275,11 +275,9 @@ namespace
     void GetBookTargets(float& outPctX, float& outPctY, float& outScale, float basePctX, float basePctY)
     {
         const auto& values = Settings::values;
-        // without Auto-Adjust, where the game puts it. with it, the layout's place, nudged by the sliders. a book read with nobody shown
-        // (in the world, with Books off) has no character on screen to clear, so it's nudged from where the game puts it. One read in the
-        // world with Books on is framed before the camera has started, so it doesn't jump over once it has
-        const bool framed = MenuCamera::GetSingleton()->IsActive() || values.showBooks;
-        if (!values.enabled || !values.autoAdjustBook) {
+        // without Auto-Adjust, or with Books off, where the game puts it, read in the world or from a menu. with it, the layout's place,
+        // nudged by the sliders, from before the camera's started, so it doesn't jump over once it has
+        if (!values.enabled || !values.autoAdjustBook || !values.showBooks) {
             outPctX  = basePctX;
             outPctY  = basePctY;
             outScale = 1.0f;
@@ -287,16 +285,32 @@ namespace
         }
         const float aspect = Aspect();
         const float width  = visibleWidth > 0.0f ? visibleWidth : 720.0f * (aspect > 0.0f ? aspect : 16.0f / 9.0f);
-        const auto  spot   = framed ? AutoBookSpot() : BookSpot{ 0.0f, 1.0f };
+        const auto  spot   = AutoBookSpot();
         outPctX  = width > 0.0f ? std::clamp(basePctX + (spot.x + values.bookX) / width, 0.0f, 1.0f) : basePctX;
         outPctY  = std::clamp(basePctY - values.bookY / 720.0f, 0.05f, 0.95f);
         outScale = spot.scale * BookScale();
     }
 
+    // the menu shown now, and whether its setting shows someone. Auto-Adjustment makes room for them, so it's left alone where nobody is
+    std::string_view shownMenu;
+    bool             menuShown = true;
+
+    std::string_view MenuOf(RE::GFxMovieView* view)
+    {
+        auto* ui = RE::UI::GetSingleton();
+        for (const std::string_view name : { RE::InventoryMenu::MENU_NAME, RE::MagicMenu::MENU_NAME, RE::BarterMenu::MENU_NAME,
+                 RE::ContainerMenu::MENU_NAME, RE::GiftMenu::MENU_NAME, RE::CraftingMenu::MENU_NAME, Settings::STAFF_CRAFTING_MENU }) {
+            if (const auto menu = ui ? ui->GetMenu(name) : nullptr; menu && menu->uiMovie.get() == view) {
+                return name;
+            }
+        }
+        return {};
+    }
+
     bool IsAutoAdjust()
     {
         const auto& values = Settings::values;
-        return menuLayout == Layout::kStock ? values.autoAdjust : menuLayout == Layout::kOwn && values.autoAdjustOwn;
+        return menuShown && (menuLayout == Layout::kStock ? values.autoAdjust : menuLayout == Layout::kOwn && values.autoAdjustOwn);
     }
 
     bool IsCraftingMenu(RE::GFxMovieView* view)
@@ -1090,7 +1104,9 @@ namespace ItemDisplay
             requirementsMoved = {};
             areaRaised = false;
             menuLayout = Layout::kUnknown;
+            shownMenu  = MenuOf(view);
         }
+        menuShown = shownMenu.empty() || Settings::IsWatchedMenu(shownMenu);
 
         // read the menu's stretch first, as everything below is placed by it
         if (Rect visible; !GetVisible(view, visible)) {
