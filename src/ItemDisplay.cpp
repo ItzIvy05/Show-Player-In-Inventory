@@ -495,50 +495,83 @@ namespace
         }
     }
 
-    // moreHUD Inventory Edition's overlay container scales when the card's scale changes, and its bounds are kept aligned to the card's
-    // centre and top because MoreHUD IE can reposition its child clips inside _root.AHZItemCardContainer to match itemCard's stage position
-    void ScaleMoreHUD(RE::GFxMovieView* view, float scaleBy)
+    // moreHUD Inventory Edition's container, which it places by the card's holder itself as the card's frame changes, and sizes once as
+    // it loads. between those, it's kept where it put it from the holder and scaled with the card, so it follows ours
+    struct MoreHUD
     {
-        if (std::abs(scaleBy - 1.0f) <= 0.0001f) {
-            return;
-        }
-        RE::GFxValue clip;
-        float scaleX;
-        float scaleY;
-        if (!view->GetVariable(&clip, "_root.AHZItemCardContainer") || !clip.IsDisplayObject() || !GetNumber(clip, "_xscale", scaleX) ||
-            !GetNumber(clip, "_yscale", scaleY)) {
-            return;
-        }
-        clip.SetMember("_xscale", scaleX * scaleBy);
-        clip.SetMember("_yscale", scaleY * scaleBy);
+        bool  sized      = false;
+        float scaleX     = 100.0f;  // its own size
+        float scaleY     = 100.0f;
+        float lastScaleX = 0.0f;
+        float lastScaleY = 0.0f;
+        bool  placed     = false;
+        float fromX      = 0.0f;  // its place from the holder, as it would be with the card at the menu's size
+        float fromY      = 0.0f;
+        float lastX      = 0.0f;
+        float lastY      = 0.0f;
+    };
+    MoreHUD moreHUD;
+
+    bool GetMoreHUD(RE::GFxMovieView* view, RE::GFxValue& clip, float& x, float& y, float& scaleX, float& scaleY)
+    {
+        return view->GetVariable(&clip, "_root.AHZItemCardContainer") && clip.IsDisplayObject() && GetNumber(clip, "_x", x) &&
+               GetNumber(clip, "_y", y) && GetNumber(clip, "_xscale", scaleX) && GetNumber(clip, "_yscale", scaleY);
     }
 
-    void AlignMoreHUD(RE::GFxMovieView* view)
+    // what it's set itself since, read before the card's moved this frame, as it placed it by where the holder was
+    void TrackMoreHUD(RE::GFxMovieView* view, float holderX, float holderY)
     {
-        if (!card.hasCentre) {
-            return;
-        }
         RE::GFxValue clip;
         float x;
         float y;
-        Rect bounds;
-        if (!view->GetVariable(&clip, "_root.AHZItemCardContainer") || !clip.IsDisplayObject() || !GetNumber(clip, "_x", x) ||
-            !GetNumber(clip, "_y", y) || !GetBounds(view, clip, bounds)) {
+        float scaleX;
+        float scaleY;
+        if (!GetMoreHUD(view, clip, x, y, scaleX, scaleY)) {
+            moreHUD = {};
             return;
         }
-
-        const float cardCentreX = card.parentShift + card.x + card.centreOffset * card.scale;
-        const float cardTopY    = card.parentShiftY + card.y + card.topOffset * card.scale;
-        const float ahzCentreX  = (bounds.left + bounds.right) * 0.5f;
-        const float dx          = cardCentreX - ahzCentreX;
-        const float dy          = cardTopY - bounds.top;
-
-        if (std::abs(dx) >= 0.5f) {
-            clip.SetMember("_x", x + dx);
+        if (!moreHUD.sized || scaleX != moreHUD.lastScaleX || scaleY != moreHUD.lastScaleY) {
+            moreHUD.sized      = true;
+            moreHUD.scaleX     = scaleX;
+            moreHUD.scaleY     = scaleY;
+            moreHUD.lastScaleX = scaleX;
+            moreHUD.lastScaleY = scaleY;
         }
-        if (std::abs(dy) >= 0.5f) {
-            clip.SetMember("_y", y + dy);
+        if (!moreHUD.placed || x != moreHUD.lastX || y != moreHUD.lastY) {
+            // it centres itself on the card by its width as it is, so what our scaling adds to that comes off
+            float       width    = 0.0f;
+            const float scaledBy = moreHUD.scaleX > 0.0f ? scaleX / moreHUD.scaleX : 1.0f;
+            GetNumber(clip, "_width", width);
+            moreHUD.placed = true;
+            moreHUD.fromX  = x - holderX + (scaledBy > 0.0f ? (width - width / scaledBy) * 0.5f : 0.0f);
+            moreHUD.fromY  = y - holderY;
+            moreHUD.lastX  = x;
+            moreHUD.lastY  = y;
         }
+    }
+
+    // scaled from the holder's origin as the card is, and centred again for its larger width
+    void HoldMoreHUD(RE::GFxMovieView* view)
+    {
+        RE::GFxValue clip;
+        float x;
+        float y;
+        float scaleX;
+        float scaleY;
+        if (!moreHUD.placed || card.baseScale <= 0.0f || !GetMoreHUD(view, clip, x, y, scaleX, scaleY)) {
+            return;
+        }
+        const float by = card.scale / card.baseScale;
+        const auto  set = [&](const char* member, float now, float to, float& last) {
+            if (std::abs(now - to) >= 0.01f) {
+                clip.SetMember(member, to);
+                GetNumber(clip, member, last);  // as Flash keeps it, rounded to its twips
+            }
+        };
+        set("_xscale", scaleX, moreHUD.scaleX * by, moreHUD.lastScaleX);
+        set("_yscale", scaleY, moreHUD.scaleY * by, moreHUD.lastScaleY);
+        set("_x", x, card.x + moreHUD.fromX * by, moreHUD.lastX);
+        set("_y", y, card.y + moreHUD.fromY * by, moreHUD.lastY);
     }
 
     // a bench's description, moved by its offset from where the menu put it, or with Auto-Adjustment centred over the card, which goes to
@@ -641,6 +674,7 @@ namespace
             return;
         }
         const float squash = scaleX / scale;
+        TrackMoreHUD(view, x, y);
 
         // a bench's card is measured by the card itself, not its holder, which holds its requirements too, put above or below it
         RE::GFxValue shape = clip;
@@ -736,7 +770,7 @@ namespace
         }
 
         if (std::abs(toX - x) < 0.06f && std::abs(toY - y) < 0.06f && std::abs(toScale - scale) < 0.01f) {
-            AlignMoreHUD(view);
+            HoldMoreHUD(view);
             return;
         }
 
@@ -749,8 +783,7 @@ namespace
         GetNumber(clip, "_x", card.x);
         GetNumber(clip, "_y", card.y);
         GetNumber(clip, "_yscale", card.scale);
-        ScaleMoreHUD(view, card.scale / scale);
-        AlignMoreHUD(view);
+        HoldMoreHUD(view);
     }
 
     // stock SkyUI's preview: its height and scale settings, how far down the screen its middle sits with them, and an area to fit it
@@ -1051,6 +1084,7 @@ namespace ItemDisplay
             frames = 0;
             ready = false;
             card = {};
+            moreHUD = {};
             labelBaseX = NAN;
             requirementsShown = false;
             requirementsMoved = {};
