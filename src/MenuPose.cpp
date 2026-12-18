@@ -15,6 +15,10 @@ namespace
     const REL::RelocationID INSTALL     { 32156, 32900 };
     const REL::RelocationID BIND_TO_3D  { 32150, 32894 };
 
+    // part of the view switch: makes the other of the player's two graphs (body, first person) the active one, whichever that is
+    using FlipActive_t = void(RE::PlayerCharacter*);
+    const REL::RelocationID FLIP_ACTIVE { 39650, 40737 };
+
     constexpr std::size_t PLAYER_UPDATE = 0xAD;
 
     ManagerPtr              world;
@@ -311,35 +315,17 @@ namespace
         worldSinks.clear();
     }
 
-    // only the installed manager hears a perspective switch, which toggles its active graph (third or first person) and moves the sinks
-    // that pass its events on. out of step, furniture waits on its animation for good
-    void MatchActiveGraph(const ManagerPtr& manager, const ManagerPtr& like)
+    // the view switches while one graph's in for the other, so each takes up the active one where the other left it. otherwise the flips
+    // land on the wrong one, and every second menu opened from first person has the player's events on the first person graph
+    void MatchActive(RE::PlayerCharacter* player, std::uint32_t wanted)
     {
-        if (!manager || !like || manager->graphs.size() != like->graphs.size()) {
+        auto* middleHigh = MiddleHigh(player);
+        auto* manager    = middleHigh ? middleHigh->animationGraphManager.get() : nullptr;
+        if (!manager || manager->graphs.size() != 2 || manager->GetRuntimeData().activeGraph == wanted) {
             return;
         }
-        auto&      data = manager->GetRuntimeData();
-        const auto from = data.activeGraph;
-        const auto to   = like->GetRuntimeData().activeGraph;
-        if (from == to || from >= manager->graphs.size() || to >= manager->graphs.size() || !manager->graphs[from] ||
-            !manager->graphs[to] || !like->graphs[to]) {
-            return;
-        }
-
-        std::vector<GraphSink*> carried{ manager.get() };
-        const RE::BSTEventSource<RE::BSAnimationGraphEvent>* shown = like->graphs[to].get();
-        for (auto* sink : shown->sinks) {
-            if (sink && sink != static_cast<GraphSink*>(like.get()) && InGame(*reinterpret_cast<const std::uintptr_t*>(sink))) {
-                carried.push_back(sink);
-            }
-        }
-        RE::BSTEventSource<RE::BSAnimationGraphEvent>* off = manager->graphs[from].get();
-        RE::BSTEventSource<RE::BSAnimationGraphEvent>* on  = manager->graphs[to].get();
-        for (auto* sink : carried) {
-            off->RemoveEventSink(sink);
-            on->AddEventSink(sink);
-        }
-        data.activeGraph = to;
+        static REL::Relocation<FlipActive_t> flip{ FLIP_ACTIVE };
+        flip(player);
     }
 
     // the stand-in followed the equips, so its hand state goes into a fresh world graph, and a weapon that's out is drawn on it
@@ -359,6 +345,7 @@ namespace
             PutBackByHand(middleHigh, standIn);
             return false;
         }
+        MatchActive(player, standIn->GetRuntimeData().activeGraph);
         for (int i = 0; i < 4; ++i) {
             if (had[i]) {
                 player->SetGraphVariableInt(HAND_VARIABLES[i], hand[i]);
@@ -458,7 +445,6 @@ namespace MenuPose
         if (kept) {
             static REL::Relocation<Install_t> install{ INSTALL };
             install(holder, standIn);
-            MatchActiveGraph(standIn, world);
         } else {
             standIn.reset();
             // off by hand, as the engine's own null path tears the old manager down, and it has to come back as caught
@@ -480,6 +466,7 @@ namespace MenuPose
         }
         active      = true;
         speedAtOpen = middleHigh->currentMovementSpeed;
+        MatchActive(player, world->GetRuntimeData().activeGraph);
         Quiet(player);
         MatchSneak(player, standInSneaking);
         MatchWeapon(player);
@@ -521,7 +508,6 @@ namespace MenuPose
             return;
         }
 
-        MatchActiveGraph(world, standIn);
         auto* holder = static_cast<RE::IAnimationGraphManagerHolder*>(player);
         static REL::Relocation<Install_t> install{ INSTALL };
         if (!install(holder, world) || middleHigh->animationGraphManager != world) {
@@ -534,6 +520,7 @@ namespace MenuPose
             const bool bound = bind(holder);
             logger::warn("[MenuPose] the player's 3D was rebuilt in the menu, world graph bound again ({}).", bound);
         }
+        MatchActive(player, standIn->GetRuntimeData().activeGraph);
         Rejoin(player);
         world.reset();
         if (drawnAtOpen || finishedSheathe) {
