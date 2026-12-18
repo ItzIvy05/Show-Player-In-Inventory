@@ -218,10 +218,27 @@ namespace
         { 32.0f / 9.0f,  720.0f, 720.0f,  8.0f, 0.85f },
     } };
 
+    // the menu shown now, and whether its setting shows someone. with nobody, it's laid out as at 16:9, without the sliders, which place
+    // things round whoever's shown
+    std::string_view shownMenu;
+    bool             menuShown = true;
+
+    std::string_view MenuOf(RE::GFxMovieView* view)
+    {
+        auto* ui = RE::UI::GetSingleton();
+        for (const std::string_view name : { RE::InventoryMenu::MENU_NAME, RE::MagicMenu::MENU_NAME, RE::BarterMenu::MENU_NAME,
+                 RE::ContainerMenu::MENU_NAME, RE::GiftMenu::MENU_NAME, RE::CraftingMenu::MENU_NAME, Settings::STAFF_CRAFTING_MENU }) {
+            if (const auto menu = ui ? ui->GetMenu(name) : nullptr; menu && menu->uiMovie.get() == view) {
+                return name;
+            }
+        }
+        return {};
+    }
+
     AutoLayout GetAutoLayout()
     {
         const float aspect = Aspect();
-        if (aspect <= AUTO_LAYOUTS.front().aspect) {
+        if (!menuShown || aspect <= AUTO_LAYOUTS.front().aspect) {
             return AUTO_LAYOUTS.front();
         }
         for (std::size_t i = 1; i < AUTO_LAYOUTS.size(); ++i) {
@@ -291,26 +308,10 @@ namespace
         outScale = spot.scale * BookScale();
     }
 
-    // the menu shown now, and whether its setting shows someone. Auto-Adjustment makes room for them, so it's left alone where nobody is
-    std::string_view shownMenu;
-    bool             menuShown = true;
-
-    std::string_view MenuOf(RE::GFxMovieView* view)
-    {
-        auto* ui = RE::UI::GetSingleton();
-        for (const std::string_view name : { RE::InventoryMenu::MENU_NAME, RE::MagicMenu::MENU_NAME, RE::BarterMenu::MENU_NAME,
-                 RE::ContainerMenu::MENU_NAME, RE::GiftMenu::MENU_NAME, RE::CraftingMenu::MENU_NAME, Settings::STAFF_CRAFTING_MENU }) {
-            if (const auto menu = ui ? ui->GetMenu(name) : nullptr; menu && menu->uiMovie.get() == view) {
-                return name;
-            }
-        }
-        return {};
-    }
-
     bool IsAutoAdjust()
     {
         const auto& values = Settings::values;
-        return menuShown && (menuLayout == Layout::kStock ? values.autoAdjust : menuLayout == Layout::kOwn && values.autoAdjustOwn);
+        return menuLayout == Layout::kStock ? values.autoAdjust : menuLayout == Layout::kOwn && values.autoAdjustOwn;
     }
 
     bool IsCraftingMenu(RE::GFxMovieView* view)
@@ -611,7 +612,7 @@ namespace
         float toX = labelBaseX;
         if (Rect visible, bounds; IsAutoAdjust() && GetVisible(view, visible) && GetBounds(view, clip, bounds)) {
             const float middle = (visible.left + visible.right) * 0.5f + GetAutoLayout().cardX / stretch;
-            toX = x + middle - (bounds.left + bounds.right) * 0.5f + Settings::values.benchLabelX / stretch;
+            toX = x + middle - (bounds.left + bounds.right) * 0.5f + (menuShown ? Settings::values.benchLabelX : 0.0f) / stretch;
         }
         if (std::abs(toX - x) > 0.5f) {
             clip.SetMember("_x", toX);
@@ -762,7 +763,7 @@ namespace
         float toX     = card.baseX;
         float toY     = card.baseY;
         if (IsAutoAdjust()) {
-            toScale = card.baseScale * CardScale();
+            toScale = card.baseScale * (menuShown ? CardScale() : 1.0f);
 
             // brought down to just above the bar along the bottom, where a theme (vanilla's) sits it well above, leaving more of the player
             // in view, the item menus' bar or a bench's. never up, where one sits it lower already
@@ -779,8 +780,10 @@ namespace
                 const float middle = (visible.left + visible.right) * 0.5f + GetAutoLayout().cardX / stretch;
                 toX = middle - card.parentShift - card.centreOffset * toScale;
             }
-            toX += values.itemCardX / stretch;
-            toY -= values.itemCardY;
+            if (menuShown) {
+                toX += values.itemCardX / stretch;
+                toY -= values.itemCardY;
+            }
         }
 
         if (std::abs(toX - x) < 0.06f && std::abs(toY - y) < 0.06f && std::abs(toScale - scale) < 0.01f) {
@@ -875,15 +878,15 @@ namespace
         // with Auto-Adjustment, the layout's place, nudged by the sliders, positive right and up (a lower x is further right). without
         // it, where the menu puts it
         const auto& values  = Settings::values;
-        const float offsetX = -values.itemPreviewX / PIXELS_PER_UNIT;
-        const float offsetZ = values.itemPreviewY / PIXELS_PER_UNIT;
+        const float offsetX = menuShown ? -values.itemPreviewX / PIXELS_PER_UNIT : 0.0f;
+        const float offsetZ = menuShown ? values.itemPreviewY / PIXELS_PER_UNIT : 0.0f;
         const bool  forced  = IsAutoAdjust();
         const auto  layout  = GetAutoLayout();
         const float drop    = RE::UI::GetSingleton()->IsMenuOpen(RE::MagicMenu::MENU_NAME) ? AUTO_MAGIC_DROP : 0.0f;
         const auto  to = [&](Axis axis) {
             return [&, axis](float base) {
                 if (forced) {
-                    return axis == kX ? AutoPreviewX(layout) + offsetX : axis == kZ ? layout.previewZ - drop + offsetZ : layout.previewScale * PreviewScale();
+                    return axis == kX ? AutoPreviewX(layout) + offsetX : axis == kZ ? layout.previewZ - drop + offsetZ : layout.previewScale * (menuShown ? PreviewScale() : 1.0f);
                 }
                 return base;
             };
