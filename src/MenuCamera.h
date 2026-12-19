@@ -54,6 +54,7 @@ private:
 
     float playerAngleX = 0.0f;
     float playerAngleZ = 0.0f;
+    float endAngleZ    = 0.0f;  // turned back to as the menu closes: the heading it opened on, or the last walked in an unpaused one
 
     bool  pitchLevelled     = false;  // the player's look was levelled, to put back
     bool  merchantShown     = false;  // a merchant in barter, whose counter and face are left alone

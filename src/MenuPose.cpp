@@ -15,6 +15,10 @@ namespace
     const REL::RelocationID INSTALL     { 32156, 32900 };
     const REL::RelocationID BIND_TO_3D  { 32150, 32894 };
 
+    // part of the view switch: makes the other of the player's two graphs (body, first person) the active one, whichever that is
+    using FlipActive_t = void(RE::PlayerCharacter*);
+    const REL::RelocationID FLIP_ACTIVE { 39650, 40737 };
+
     constexpr std::size_t PLAYER_UPDATE = 0xAD;
 
     ManagerPtr              world;
@@ -200,8 +204,6 @@ namespace
                 finishedSheathe = true;
             }
             drawnAtOpen = toDrawn && done;
-            logger::info("[MenuPose] opened mid-{}, played out on the stand-in ({}).", toDrawn ? "draw" : "sheathe",
-                         done ? "done" : "didn't finish");
             return;
         }
         if (!drawnAtOpen) {
@@ -218,9 +220,7 @@ namespace
     {
         auto* state = player->AsActorState();
         if (drawnAtOpen && state && state->GetWeaponState() != RE::WEAPON_STATE::kDrawn) {
-            const bool back = StepTo(player, true);
-            logger::info("[MenuPose] weapon put away in the menu, drawn again before the world graph went back ({}).",
-                         back ? "done" : "didn't finish");
+            StepTo(player, true);
         }
     }
 
@@ -270,9 +270,7 @@ namespace
         return false;
     }
 
-    // other plugins' sinks for the world graph's events, which a fresh graph is built without. the game's own are left to the build,
-    // which adds what it needs, as some go with the graph torn down
-    std::vector<GraphSink*> PluginSinks(const ManagerPtr& manager)
+    bool InGame(std::uintptr_t address)
     {
         static const auto game = [] {
             const auto  base = reinterpret_cast<std::uintptr_t>(::GetModuleHandleW(nullptr));
@@ -280,6 +278,13 @@ namespace
             const auto* nt   = reinterpret_cast<const IMAGE_NT_HEADERS64*>(base + dos->e_lfanew);
             return std::pair{ base, base + nt->OptionalHeader.SizeOfImage };
         }();
+        return address >= game.first && address < game.second;
+    }
+
+    // other plugins' sinks for the world graph's events, which a fresh graph is built without. the game's own are left to the build,
+    // which adds what it needs, as some go with the graph torn down
+    std::vector<GraphSink*> PluginSinks(const ManagerPtr& manager)
+    {
         std::vector<GraphSink*> sinks;
         if (!manager) {
             return sinks;
@@ -291,8 +296,7 @@ namespace
             const RE::BSTEventSource<RE::BSAnimationGraphEvent>* source = graph.get();
             for (auto* sink : source->sinks) {
                 // the game's by where its class's vtable is
-                const auto vtable = sink ? *reinterpret_cast<const std::uintptr_t*>(sink) : 0;
-                if (sink && (vtable < game.first || vtable >= game.second) && std::ranges::find(sinks, sink) == sinks.end()) {
+                if (sink && !InGame(*reinterpret_cast<const std::uintptr_t*>(sink)) && std::ranges::find(sinks, sink) == sinks.end()) {
                     sinks.push_back(sink);
                 }
             }
@@ -309,6 +313,19 @@ namespace
             player->AddAnimationGraphEventSink(sink);
         }
         worldSinks.clear();
+    }
+
+    // the view switches while one graph's in for the other, so each takes up the active one where the other left it. otherwise the flips
+    // land on the wrong one, and every second menu opened from first person has the player's events on the first person graph
+    void MatchActive(RE::PlayerCharacter* player, std::uint32_t wanted)
+    {
+        auto* middleHigh = MiddleHigh(player);
+        auto* manager    = middleHigh ? middleHigh->animationGraphManager.get() : nullptr;
+        if (!manager || manager->graphs.size() != 2 || manager->GetRuntimeData().activeGraph == wanted) {
+            return;
+        }
+        static REL::Relocation<FlipActive_t> flip{ FLIP_ACTIVE };
+        flip(player);
     }
 
     // the stand-in followed the equips, so its hand state goes into a fresh world graph, and a weapon that's out is drawn on it
@@ -328,6 +345,7 @@ namespace
             PutBackByHand(middleHigh, standIn);
             return false;
         }
+        MatchActive(player, standIn->GetRuntimeData().activeGraph);
         for (int i = 0; i < 4; ++i) {
             if (had[i]) {
                 player->SetGraphVariableInt(HAND_VARIABLES[i], hand[i]);
@@ -342,6 +360,39 @@ namespace
         }
         return true;
     }
+
+    // the use of a potion, food or ingredient, which another plugin can have taken over to play it on the player's graph, listening for
+    // its events there. on the stand-in that's lost as the menu closes, so the item's never used and the next can't be, so the world
+    // graph's put back first. only where a plugin has the call, as the swap shows in the pose. hooked as the first menu opens, so it's
+    // ahead of theirs, made as the game loaded
+    struct UseItemHook
+    {
+        static void Use(RE::ActorEquipManager* a_self, RE::Actor* a_actor, RE::TESBoundObject* a_object, std::uint64_t a_unk)
+        {
+            const bool consumed = a_object && (a_object->Is(RE::FormType::AlchemyItem) || a_object->Is(RE::FormType::Ingredient));
+            if (active && !stepping && taken && consumed && a_actor && a_actor->IsPlayerRef()) {
+                MenuPose::End();
+            }
+            _Use(a_self, a_actor, a_object, a_unk);
+        }
+
+        static void Install()
+        {
+            static bool installed = false;
+            if (std::exchange(installed, true)) {
+                return;
+            }
+            REL::Relocation<std::uintptr_t> site{ RELOCATION_ID(37938, 38894), REL::VariantOffset(0xE5, 0x170, 0xE5) };
+            if (*reinterpret_cast<const std::uint8_t*>(site.address()) != 0xE8) {
+                return;
+            }
+            _Use  = SKSE::GetTrampoline().write_call<5>(site.address(), Use);
+            taken = !InGame(_Use.address());
+        }
+
+        static inline REL::Relocation<decltype(Use)> _Use;
+        static inline bool                           taken = false;  // another plugin's on the call
+    };
 
     // at the top of the player's update, which only runs with the world running
     struct PlayerUpdateHook
@@ -375,6 +426,7 @@ namespace MenuPose
         if (active || !Settings::values.separatePose) {
             return;
         }
+        UseItemHook::Install();
         auto* player     = RE::PlayerCharacter::GetSingleton();
         auto* middleHigh = MiddleHigh(player);
         auto* current3D  = player ? player->Get3D() : nullptr;
@@ -414,11 +466,11 @@ namespace MenuPose
         }
         active      = true;
         speedAtOpen = middleHigh->currentMovementSpeed;
+        MatchActive(player, world->GetRuntimeData().activeGraph);
         Quiet(player);
         MatchSneak(player, standInSneaking);
         MatchWeapon(player);
         Hold();
-        logger::info("[MenuPose] in, {}, {} stand-in.", menuName, kept ? "kept" : "new");
     }
 
     void End()
@@ -453,7 +505,6 @@ namespace MenuPose
             standIn3D       = nullptr;
             drawnAtOpen     = false;
             finishedSheathe = false;
-            logger::info("[MenuPose] out, {} in the menu, so the world got a fresh graph.", rebuilt ? "the player's 3D was rebuilt" : "gear changed");
             return;
         }
 
@@ -469,6 +520,7 @@ namespace MenuPose
             const bool bound = bind(holder);
             logger::warn("[MenuPose] the player's 3D was rebuilt in the menu, world graph bound again ({}).", bound);
         }
+        MatchActive(player, standIn->GetRuntimeData().activeGraph);
         Rejoin(player);
         world.reset();
         if (drawnAtOpen || finishedSheathe) {
@@ -477,7 +529,6 @@ namespace MenuPose
             drawnAtOpen     = false;
             finishedSheathe = false;
         }
-        logger::info("[MenuPose] out.");
     }
 
     // held still and at a speed of 0, so the camera's turn reads them as stopped. no graph reads it: the world's is parked and the

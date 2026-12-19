@@ -218,10 +218,27 @@ namespace
         { 32.0f / 9.0f,  720.0f, 720.0f,  8.0f, 0.85f },
     } };
 
+    // the menu shown now, and whether its setting shows someone. with nobody, it's laid out as at 16:9, without the sliders, which place
+    // things round whoever's shown
+    std::string_view shownMenu;
+    bool             menuShown = true;
+
+    std::string_view MenuOf(RE::GFxMovieView* view)
+    {
+        auto* ui = RE::UI::GetSingleton();
+        for (const std::string_view name : { RE::InventoryMenu::MENU_NAME, RE::MagicMenu::MENU_NAME, RE::BarterMenu::MENU_NAME,
+                 RE::ContainerMenu::MENU_NAME, RE::GiftMenu::MENU_NAME, RE::CraftingMenu::MENU_NAME, Settings::STAFF_CRAFTING_MENU }) {
+            if (const auto menu = ui ? ui->GetMenu(name) : nullptr; menu && menu->uiMovie.get() == view) {
+                return name;
+            }
+        }
+        return {};
+    }
+
     AutoLayout GetAutoLayout()
     {
         const float aspect = Aspect();
-        if (aspect <= AUTO_LAYOUTS.front().aspect) {
+        if (!menuShown || aspect <= AUTO_LAYOUTS.front().aspect) {
             return AUTO_LAYOUTS.front();
         }
         for (std::size_t i = 1; i < AUTO_LAYOUTS.size(); ++i) {
@@ -275,11 +292,9 @@ namespace
     void GetBookTargets(float& outPctX, float& outPctY, float& outScale, float basePctX, float basePctY)
     {
         const auto& values = Settings::values;
-        // without Auto-Adjust, where the game puts it. with it, the layout's place, nudged by the sliders. a book read with nobody shown
-        // (in the world, with Books off) has no character on screen to clear, so it's nudged from where the game puts it. One read in the
-        // world with Books on is framed before the camera has started, so it doesn't jump over once it has
-        const bool framed = MenuCamera::GetSingleton()->IsActive() || values.showBooks;
-        if (!values.enabled || !values.autoAdjustBook) {
+        // without Auto-Adjust, or with Books off, where the game puts it, read in the world or from a menu. with it, the layout's place,
+        // nudged by the sliders, from before the camera's started, so it doesn't jump over once it has
+        if (!values.enabled || !values.autoAdjustBook || !values.showBooks) {
             outPctX  = basePctX;
             outPctY  = basePctY;
             outScale = 1.0f;
@@ -287,7 +302,7 @@ namespace
         }
         const float aspect = Aspect();
         const float width  = visibleWidth > 0.0f ? visibleWidth : 720.0f * (aspect > 0.0f ? aspect : 16.0f / 9.0f);
-        const auto  spot   = framed ? AutoBookSpot() : BookSpot{ 0.0f, 1.0f };
+        const auto  spot   = AutoBookSpot();
         outPctX  = width > 0.0f ? std::clamp(basePctX + (spot.x + values.bookX) / width, 0.0f, 1.0f) : basePctX;
         outPctY  = std::clamp(basePctY - values.bookY / 720.0f, 0.05f, 0.95f);
         outScale = spot.scale * BookScale();
@@ -495,50 +510,83 @@ namespace
         }
     }
 
-    // moreHUD Inventory Edition's overlay container scales when the card's scale changes, and its bounds are kept aligned to the card's
-    // centre and top because MoreHUD IE can reposition its child clips inside _root.AHZItemCardContainer to match itemCard's stage position
-    void ScaleMoreHUD(RE::GFxMovieView* view, float scaleBy)
+    // moreHUD Inventory Edition's container, which it places by the card's holder itself as the card's frame changes, and sizes once as
+    // it loads. between those, it's kept where it put it from the holder and scaled with the card, so it follows ours
+    struct MoreHUD
     {
-        if (std::abs(scaleBy - 1.0f) <= 0.0001f) {
-            return;
-        }
-        RE::GFxValue clip;
-        float scaleX;
-        float scaleY;
-        if (!view->GetVariable(&clip, "_root.AHZItemCardContainer") || !clip.IsDisplayObject() || !GetNumber(clip, "_xscale", scaleX) ||
-            !GetNumber(clip, "_yscale", scaleY)) {
-            return;
-        }
-        clip.SetMember("_xscale", scaleX * scaleBy);
-        clip.SetMember("_yscale", scaleY * scaleBy);
+        bool  sized      = false;
+        float scaleX     = 100.0f;  // its own size
+        float scaleY     = 100.0f;
+        float lastScaleX = 0.0f;
+        float lastScaleY = 0.0f;
+        bool  placed     = false;
+        float fromX      = 0.0f;  // its place from the holder, as it would be with the card at the menu's size
+        float fromY      = 0.0f;
+        float lastX      = 0.0f;
+        float lastY      = 0.0f;
+    };
+    MoreHUD moreHUD;
+
+    bool GetMoreHUD(RE::GFxMovieView* view, RE::GFxValue& clip, float& x, float& y, float& scaleX, float& scaleY)
+    {
+        return view->GetVariable(&clip, "_root.AHZItemCardContainer") && clip.IsDisplayObject() && GetNumber(clip, "_x", x) &&
+               GetNumber(clip, "_y", y) && GetNumber(clip, "_xscale", scaleX) && GetNumber(clip, "_yscale", scaleY);
     }
 
-    void AlignMoreHUD(RE::GFxMovieView* view)
+    // what it's set itself since, read before the card's moved this frame, as it placed it by where the holder was
+    void TrackMoreHUD(RE::GFxMovieView* view, float holderX, float holderY)
     {
-        if (!card.hasCentre) {
-            return;
-        }
         RE::GFxValue clip;
         float x;
         float y;
-        Rect bounds;
-        if (!view->GetVariable(&clip, "_root.AHZItemCardContainer") || !clip.IsDisplayObject() || !GetNumber(clip, "_x", x) ||
-            !GetNumber(clip, "_y", y) || !GetBounds(view, clip, bounds)) {
+        float scaleX;
+        float scaleY;
+        if (!GetMoreHUD(view, clip, x, y, scaleX, scaleY)) {
+            moreHUD = {};
             return;
         }
-
-        const float cardCentreX = card.parentShift + card.x + card.centreOffset * card.scale;
-        const float cardTopY    = card.parentShiftY + card.y + card.topOffset * card.scale;
-        const float ahzCentreX  = (bounds.left + bounds.right) * 0.5f;
-        const float dx          = cardCentreX - ahzCentreX;
-        const float dy          = cardTopY - bounds.top;
-
-        if (std::abs(dx) >= 0.5f) {
-            clip.SetMember("_x", x + dx);
+        if (!moreHUD.sized || scaleX != moreHUD.lastScaleX || scaleY != moreHUD.lastScaleY) {
+            moreHUD.sized      = true;
+            moreHUD.scaleX     = scaleX;
+            moreHUD.scaleY     = scaleY;
+            moreHUD.lastScaleX = scaleX;
+            moreHUD.lastScaleY = scaleY;
         }
-        if (std::abs(dy) >= 0.5f) {
-            clip.SetMember("_y", y + dy);
+        if (!moreHUD.placed || x != moreHUD.lastX || y != moreHUD.lastY) {
+            // it centres itself on the card by its width as it is, so what our scaling adds to that comes off
+            float       width    = 0.0f;
+            const float scaledBy = moreHUD.scaleX > 0.0f ? scaleX / moreHUD.scaleX : 1.0f;
+            GetNumber(clip, "_width", width);
+            moreHUD.placed = true;
+            moreHUD.fromX  = x - holderX + (scaledBy > 0.0f ? (width - width / scaledBy) * 0.5f : 0.0f);
+            moreHUD.fromY  = y - holderY;
+            moreHUD.lastX  = x;
+            moreHUD.lastY  = y;
         }
+    }
+
+    // scaled from the holder's origin as the card is, and centred again for its larger width
+    void HoldMoreHUD(RE::GFxMovieView* view)
+    {
+        RE::GFxValue clip;
+        float x;
+        float y;
+        float scaleX;
+        float scaleY;
+        if (!moreHUD.placed || card.baseScale <= 0.0f || !GetMoreHUD(view, clip, x, y, scaleX, scaleY)) {
+            return;
+        }
+        const float by = card.scale / card.baseScale;
+        const auto  set = [&](const char* member, float now, float to, float& last) {
+            if (std::abs(now - to) >= 0.01f) {
+                clip.SetMember(member, to);
+                GetNumber(clip, member, last);  // as Flash keeps it, rounded to its twips
+            }
+        };
+        set("_xscale", scaleX, moreHUD.scaleX * by, moreHUD.lastScaleX);
+        set("_yscale", scaleY, moreHUD.scaleY * by, moreHUD.lastScaleY);
+        set("_x", x, card.x + moreHUD.fromX * by, moreHUD.lastX);
+        set("_y", y, card.y + moreHUD.fromY * by, moreHUD.lastY);
     }
 
     // a bench's description, moved by its offset from where the menu put it, or with Auto-Adjustment centred over the card, which goes to
@@ -564,7 +612,7 @@ namespace
         float toX = labelBaseX;
         if (Rect visible, bounds; IsAutoAdjust() && GetVisible(view, visible) && GetBounds(view, clip, bounds)) {
             const float middle = (visible.left + visible.right) * 0.5f + GetAutoLayout().cardX / stretch;
-            toX = x + middle - (bounds.left + bounds.right) * 0.5f + Settings::values.benchLabelX / stretch;
+            toX = x + middle - (bounds.left + bounds.right) * 0.5f + (menuShown ? Settings::values.benchLabelX : 0.0f) / stretch;
         }
         if (std::abs(toX - x) > 0.5f) {
             clip.SetMember("_x", toX);
@@ -641,6 +689,7 @@ namespace
             return;
         }
         const float squash = scaleX / scale;
+        TrackMoreHUD(view, x, y);
 
         // a bench's card is measured by the card itself, not its holder, which holds its requirements too, put above or below it
         RE::GFxValue shape = clip;
@@ -714,7 +763,7 @@ namespace
         float toX     = card.baseX;
         float toY     = card.baseY;
         if (IsAutoAdjust()) {
-            toScale = card.baseScale * CardScale();
+            toScale = card.baseScale * (menuShown ? CardScale() : 1.0f);
 
             // brought down to just above the bar along the bottom, where a theme (vanilla's) sits it well above, leaving more of the player
             // in view, the item menus' bar or a bench's. never up, where one sits it lower already
@@ -731,12 +780,14 @@ namespace
                 const float middle = (visible.left + visible.right) * 0.5f + GetAutoLayout().cardX / stretch;
                 toX = middle - card.parentShift - card.centreOffset * toScale;
             }
-            toX += values.itemCardX / stretch;
-            toY -= values.itemCardY;
+            if (menuShown) {
+                toX += values.itemCardX / stretch;
+                toY -= values.itemCardY;
+            }
         }
 
         if (std::abs(toX - x) < 0.06f && std::abs(toY - y) < 0.06f && std::abs(toScale - scale) < 0.01f) {
-            AlignMoreHUD(view);
+            HoldMoreHUD(view);
             return;
         }
 
@@ -749,8 +800,7 @@ namespace
         GetNumber(clip, "_x", card.x);
         GetNumber(clip, "_y", card.y);
         GetNumber(clip, "_yscale", card.scale);
-        ScaleMoreHUD(view, card.scale / scale);
-        AlignMoreHUD(view);
+        HoldMoreHUD(view);
     }
 
     // stock SkyUI's preview: its height and scale settings, how far down the screen its middle sits with them, and an area to fit it
@@ -828,15 +878,15 @@ namespace
         // with Auto-Adjustment, the layout's place, nudged by the sliders, positive right and up (a lower x is further right). without
         // it, where the menu puts it
         const auto& values  = Settings::values;
-        const float offsetX = -values.itemPreviewX / PIXELS_PER_UNIT;
-        const float offsetZ = values.itemPreviewY / PIXELS_PER_UNIT;
+        const float offsetX = menuShown ? -values.itemPreviewX / PIXELS_PER_UNIT : 0.0f;
+        const float offsetZ = menuShown ? values.itemPreviewY / PIXELS_PER_UNIT : 0.0f;
         const bool  forced  = IsAutoAdjust();
         const auto  layout  = GetAutoLayout();
         const float drop    = RE::UI::GetSingleton()->IsMenuOpen(RE::MagicMenu::MENU_NAME) ? AUTO_MAGIC_DROP : 0.0f;
         const auto  to = [&](Axis axis) {
             return [&, axis](float base) {
                 if (forced) {
-                    return axis == kX ? AutoPreviewX(layout) + offsetX : axis == kZ ? layout.previewZ - drop + offsetZ : layout.previewScale * PreviewScale();
+                    return axis == kX ? AutoPreviewX(layout) + offsetX : axis == kZ ? layout.previewZ - drop + offsetZ : layout.previewScale * (menuShown ? PreviewScale() : 1.0f);
                 }
                 return base;
             };
@@ -1051,12 +1101,15 @@ namespace ItemDisplay
             frames = 0;
             ready = false;
             card = {};
+            moreHUD = {};
             labelBaseX = NAN;
             requirementsShown = false;
             requirementsMoved = {};
             areaRaised = false;
             menuLayout = Layout::kUnknown;
+            shownMenu  = MenuOf(view);
         }
+        menuShown = shownMenu.empty() || Settings::IsWatchedMenu(shownMenu);
 
         // read the menu's stretch first, as everything below is placed by it
         if (Rect visible; !GetVisible(view, visible)) {
