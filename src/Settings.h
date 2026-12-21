@@ -42,7 +42,8 @@ namespace Settings
         float itemPreviewX     = 0.0f;
         float itemPreviewY     = 0.0f;
         float itemPreviewScale = 1.0f;
-        float benchLabelX      = 0.0f;  // a crafting bench's description, across
+        float benchLabelX      = 0.0f;  // crafting bench's description, which we replace with the item craft requirements
+        float benchLabelY      = 0.0f;
         float bookX            = 0.0f;
         float bookY            = 0.0f;
         float bookScale        = 1.0f;

@@ -53,6 +53,7 @@ namespace
     Card card;
 
     float labelBaseX = NAN;  // where the menu put a bench's description
+    float labelBaseY = NAN;
     bool  requirementsShown = false;  // and whether an item's requirements have taken its place
 
     // where the menu put them, and where they were last moved to, so they're put back when Auto-Adjustment's turned off
@@ -595,7 +596,9 @@ namespace
     {
         RE::GFxValue clip;
         float x;
-        if (!IsCraftingMenu(view) || !view->GetVariable(&clip, "_root.Menu.MenuDescriptionHolder") || !clip.IsDisplayObject() || !GetNumber(clip, "_x", x)) {
+        float y;
+        if (!IsCraftingMenu(view) || !view->GetVariable(&clip, "_root.Menu.MenuDescriptionHolder") || !clip.IsDisplayObject() || !GetNumber(clip, "_x", x) ||
+            !GetNumber(clip, "_y", y)) {
             return;
         }
 
@@ -607,15 +610,21 @@ namespace
         }
         if (std::isnan(labelBaseX)) {
             labelBaseX = x;
+            labelBaseY = y;
         }
 
         float toX = labelBaseX;
+        float toY = labelBaseY;
         if (Rect visible, bounds; IsAutoAdjust() && GetVisible(view, visible) && GetBounds(view, clip, bounds)) {
             const float middle = (visible.left + visible.right) * 0.5f + GetAutoLayout().cardX / stretch;
             toX = x + middle - (bounds.left + bounds.right) * 0.5f + (menuShown ? Settings::values.benchLabelX : 0.0f) / stretch;
+            toY = labelBaseY - (menuShown ? Settings::values.benchLabelY : 0.0f);
         }
         if (std::abs(toX - x) > 0.5f) {
             clip.SetMember("_x", toX);
+        }
+        if (std::abs(toY - y) > 0.5f) {
+            clip.SetMember("_y", toY);
         }
 
         // with Auto-Adjustment, once an item's highlighted, its requirements take the description's place, so the card can sit where it
@@ -1103,6 +1112,7 @@ namespace ItemDisplay
             card = {};
             moreHUD = {};
             labelBaseX = NAN;
+            labelBaseY = NAN;
             requirementsShown = false;
             requirementsMoved = {};
             areaRaised = false;

@@ -633,12 +633,13 @@ namespace
 
             const bool card     = fitted && !(values.hideCardItems && values.hideCardMagic);
             const bool cardOpen = SliderGroup("$SPII_ItemCard"_T, card,
-                isSet(values.itemCardX, values.itemCardY, values.itemCardScale) || values.benchLabelX != 0.0f, reset);
+                isSet(values.itemCardX, values.itemCardY, values.itemCardScale) || values.benchLabelX != 0.0f || values.benchLabelY != 0.0f, reset);
             if (reset) {
                 values.itemCardX     = 0.0f;
                 values.itemCardY     = 0.0f;
                 values.itemCardScale = 1.0f;
                 values.benchLabelX   = 0.0f;
+                values.benchLabelY   = 0.0f;
                 Settings::Save();
             }
             if (cardOpen) {
@@ -651,6 +652,10 @@ namespace
                     Settings::Save();
                 }
                 FUCK::SetTooltip("$SPII_BenchLabelXTT"_T);
+                if (FUCK::DragFloat("$SPII_BenchLabelY"_T, &values.benchLabelY, 1.0f, -720.0f, 720.0f, "%.0f")) {
+                    Settings::Save();
+                }
+                FUCK::SetTooltip("$SPII_BenchLabelYTT"_T);
                 FUCK::EndDisabled();
                 FUCK::TreePop();
             }
