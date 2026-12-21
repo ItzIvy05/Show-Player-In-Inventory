@@ -39,6 +39,7 @@ namespace
         { "fItemPreviewY",     &Settings::Values::itemPreviewY },
         { "fItemPreviewScale", &Settings::Values::itemPreviewScale },
         { "fBenchLabelX",      &Settings::Values::benchLabelX },
+        { "fBenchLabelY",      &Settings::Values::benchLabelY },
         { "fBookX",            &Settings::Values::bookX },
         { "fBookY",            &Settings::Values::bookY },
         { "fBookScale",        &Settings::Values::bookScale },

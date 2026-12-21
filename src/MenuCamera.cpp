@@ -936,6 +936,20 @@ namespace
         return forceThird && returnTo1st && forceThird->value == 1.0f && returnTo1st->value == 1.0f;
     }
 
+    // Improved Camera's first person is the third-person camera zoomed into the head, which it then runs as first person
+    constexpr float IMPROVED_CAMERA_ZOOM = -0.275f;
+
+    RE::ThirdPersonState* ImprovedCameraFirstPerson(RE::PlayerCamera* camera)
+    {
+        static const bool installed = GetModuleHandleW(L"ImprovedCameraSE.dll") != nullptr;
+        auto*             state     = camera->currentState.get();
+        if (!installed || !state || state->id != RE::CameraState::kThirdPerson) {
+            return nullptr;
+        }
+        auto* third = static_cast<RE::ThirdPersonState*>(state);
+        return third->targetZoomOffset == IMPROVED_CAMERA_ZOOM ? third : nullptr;
+    }
+
     // the game's own field of view, from its ini
     float GetDefaultWorldFOV(float fallback)
     {
@@ -1142,7 +1156,7 @@ void MenuCamera::OnPerspectiveUpdate(bool firstPerson)
                 auto* player = RE::PlayerCharacter::GetSingleton();
                 if (player && camera && !MenuCamera::GetSingleton()->IsActive() && !player->IsOnMount() && !GetWorkbench(player) &&
                     camera->currentState && camera->currentState->id == RE::CameraState::kThirdPerson) {
-                    camera->ForceFirstPerson();
+                    MenuCamera::GetSingleton()->EnterFirstPerson(camera);
                 }
             });
         }
@@ -1296,7 +1310,16 @@ void MenuCamera::Start(std::string_view menuName)
         constexpr auto JUST_NOW = std::chrono::seconds(3);
         const bool forLooting = menuName == RE::ContainerMenu::MENU_NAME && std::chrono::steady_clock::now() - firstPersonAt < JUST_NOW &&
                                 InteractionsReturnsToFirstPerson();
-        restoreFirstPerson = state == RE::CameraState::kFirstPerson || cachedFirstPerson || forLooting;
+        // Improved Camera's zoomed out to a third-person one, so it lets go of the camera for the menu
+        auto* improved     = ImprovedCameraFirstPerson(camera);
+        restoreFirstPerson = state == RE::CameraState::kFirstPerson || cachedFirstPerson || forLooting || improved;
+        improvedCameraZoom.reset();
+        if (improved) {
+            improvedCameraZoom          = improved->targetZoomOffset;
+            const float zoom            = improved->savedZoomOffset > IMPROVED_CAMERA_ZOOM ? improved->savedZoomOffset : 0.2f;
+            improved->targetZoomOffset  = zoom;
+            improved->currentZoomOffset = zoom;
+        }
     }
     if (!ridingCamera && !furnitureBase && state < RE::CameraState::kThirdPerson) {
         camera->SetState(camera->cameraStates[RE::CameraState::kThirdPerson].get());
@@ -1593,17 +1616,32 @@ void MenuCamera::RestorePerspective()
     }
     auto* player = RE::PlayerCharacter::GetSingleton();
     auto* camera = RE::PlayerCamera::GetSingleton();
-    if (!player || !camera || !camera->currentState || player->IsOnMount()) {
-        return;
-    }
-    const auto state = camera->currentState->id;
-    if (state == RE::CameraState::kMount || state == RE::CameraState::kDragon) {
+    const auto state = camera && camera->currentState ? camera->currentState->id : RE::CameraState::kTotal;
+    if (!player || state == RE::CameraState::kTotal || player->IsOnMount() || state == RE::CameraState::kMount ||
+        state == RE::CameraState::kDragon) {
+        improvedCameraZoom.reset();
         return;
     }
     if (GetWorkbench(player)) {
         firstPersonAfterBench = true;
     } else if (state == RE::CameraState::kThirdPerson || state == RE::CameraState::kTween) {
+        EnterFirstPerson(camera);
+    } else {
+        improvedCameraZoom.reset();
+    }
+}
+
+// the game's first person, or Improved Camera's, by zooming its third-person camera back into the head
+void MenuCamera::EnterFirstPerson(RE::PlayerCamera* camera)
+{
+    const auto zoom = std::exchange(improvedCameraZoom, std::nullopt);
+    auto*      state = camera->currentState.get();
+    if (!zoom) {
         camera->ForceFirstPerson();
+    } else if (state && state->id == RE::CameraState::kThirdPerson) {
+        auto* third              = static_cast<RE::ThirdPersonState*>(state);
+        third->targetZoomOffset  = *zoom;
+        third->currentZoomOffset = *zoom;
     }
 }
 
