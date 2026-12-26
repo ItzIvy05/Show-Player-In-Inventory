@@ -110,10 +110,16 @@ namespace
     } };
     std::array<Value, 6> managerValues;  // itemPos x and z, itemScale, and their copies
 
-    // where the game opens a book, as shares of the screen across and down (fBookPosWidthPercentage and fBookPosHeightPercentage). read,
-    // never set, so it always opens there and is moved from there, rather than from wherever it was last set to
-    float bookBasePctX = 0.5f;
-    float bookBasePctY = 0.445f;
+    // the game's own settings for where books open and how close they sit (closer is bigger). we set these before one opens so the game
+    // animates it straight to our spot, as moving it ourselves afterwards makes it visibly jump
+    Value bookWidthSetting;
+    Value bookHeightSetting;
+    Value bookDistanceSetting;
+    Value noteDistanceSetting;
+    float bookSetScale    = 1.0f;
+    float openedBookPctX  = 0.5f;
+    float openedBookPctY  = 0.445f;
+    float openedBookScale = 1.0f;
 
     struct OpenBookModel
     {
@@ -122,8 +128,6 @@ namespace
         RE::NiPoint3    lastSetPos{};
         float           baseScale    = 1.0f;
         float           lastSetScale = 1.0f;
-        float           readingY     = -195.5f;
-        float           prevBaseY    = 0.0f;
     };
     OpenBookModel openBook;
 
@@ -261,17 +265,6 @@ namespace
         return width > 0.0f ? -layout.previewX / (PREVIEW_SHARE_PER_UNIT * width) : 0.0f;
     }
 
-    // how far out a book and a note come to rest open at 16:9. the game sets them further out on a wider screen, by its width, so they
-    // show as tall on any. the move onto the book eases in as it comes out to there, so it needs to be known before it arrives
-    float ReadingY(bool note)
-    {
-        constexpr float BOOK_READING_Y = -196.0f;
-        constexpr float NOTE_READING_Y = -160.0f;
-
-        const float aspect = Aspect();
-        return (note ? NOTE_READING_Y : BOOK_READING_Y) * (aspect > 0.0f ? aspect / (16.0f / 9.0f) : 1.0f);
-    }
-
     // the open book goes leftwards into the list area, clear of the character on the right, framed further right while a book's open
     // (MenuCamera). how far left of where the game puts it, in the movie's pixels as the sliders are, and its size. from 21:9 up, further
     // and larger, as there's the room, blended between
@@ -294,7 +287,7 @@ namespace
     {
         const auto& values = Settings::values;
         // without Auto-Adjust, or with Books off, where the game puts it, read in the world or from a menu. with it, the layout's place,
-        // nudged by the sliders, from before the camera's started, so it doesn't jump over once it has
+        // nudged by the sliders
         if (!values.enabled || !values.autoAdjustBook || !values.showBooks) {
             outPctX  = basePctX;
             outPctY  = basePctY;
@@ -996,7 +989,10 @@ namespace ItemDisplay
         // a book's model is taken afresh as it opens. not after, as one open or closing already has our move in it, so taking it then
         // would move it again (an item menu opening again as a book read from it closes)
         if (menuName == RE::BookMenu::MENU_NAME) {
-            openBook = {};
+            openBook        = {};
+            openedBookPctX  = bookWidthSetting.valid ? bookWidthSetting.last : openedBookPctX;
+            openedBookPctY  = bookHeightSetting.valid ? bookHeightSetting.last : openedBookPctY;
+            openedBookScale = bookSetScale;
         }
     }
 
@@ -1012,16 +1008,34 @@ namespace ItemDisplay
 
     void UpdateBook()
     {
-        auto* ini       = RE::INISettingCollection::GetSingleton();
-        auto* widthIni  = ini ? ini->GetSetting("fBookPosWidthPercentage:Interface") : nullptr;
-        auto* heightIni = ini ? ini->GetSetting("fBookPosHeightPercentage:Interface") : nullptr;
-        if (widthIni && heightIni) {
-            bookBasePctX = widthIni->data.f;
-            bookBasePctY = heightIni->data.f;
+        auto* ini     = RE::INISettingCollection::GetSingleton();
+        auto* width   = ini ? ini->GetSetting("fBookPosWidthPercentage:Interface") : nullptr;
+        auto* height  = ini ? ini->GetSetting("fBookPosHeightPercentage:Interface") : nullptr;
+        auto* bookOut = ini ? ini->GetSetting("fBookDistance:Interface") : nullptr;
+        auto* noteOut = ini ? ini->GetSetting("fNoteDistance:Interface") : nullptr;
+        if (!width || !height || !bookOut || !noteOut) {
+            return;
         }
+
+        float      size   = 1.0f;
+        const auto target = [&size](bool across) {
+            return [&size, across](float base) {
+                float x;
+                float y;
+                GetBookTargets(x, y, size, across ? base : 0.5f, across ? 0.5f : base);
+                return across ? x : y;
+            };
+        };
+        Apply(width->data.f, bookWidthSetting, target(true));
+        Apply(height->data.f, bookHeightSetting, target(false));
+
+        const auto closer = [&size](float base) { return base / size; };
+        Apply(bookOut->data.f, bookDistanceSetting, closer);
+        Apply(noteOut->data.f, noteDistanceSetting, closer);
+        bookSetScale = size;
     }
 
-   void UpdateBookModel(RE::BookMenu* bookMenu)
+    void UpdateBookModel(RE::BookMenu* bookMenu)
     {
         if (!bookMenu) {
             return;
@@ -1033,16 +1047,13 @@ namespace ItemDisplay
             return;
         }
 
-        // closing, the game takes the book back from where it is, our move and all, so it's left to it. moved on top of that, it would
-        // be moved over twice as it set off
-        if (rt.closeMenu) {
+        // the game animates it closed from wherever it is, so leave it alone
+        if (rt.closeMenu || !bookWidthSetting.valid || !bookHeightSetting.valid) {
             return;
         }
 
-        const float dispY = RE::BookMenu::GetDisplayPosition().y;
         if (openBook.node != node) {
-            openBook = { node, node->local.translate, node->local.translate, node->local.scale, node->local.scale,
-                ReadingY(rt.isNote), node->local.translate.y };
+            openBook = { node, node->local.translate, node->local.translate, node->local.scale, node->local.scale };
         } else {
             if (node->local.translate != openBook.lastSetPos) {
                 openBook.basePos = node->local.translate;
@@ -1050,38 +1061,26 @@ namespace ItemDisplay
             if (node->local.scale != openBook.lastSetScale) {
                 openBook.baseScale = node->local.scale;
             }
-            if (openBook.basePos.y > dispY + 50.0f && std::abs(openBook.basePos.y - openBook.prevBaseY) < 0.001f) {
-                openBook.readingY = openBook.basePos.y;
-            }
-            openBook.prevBaseY = openBook.basePos.y;
         }
 
-        float targetPctX = bookBasePctX;
-        float targetPctY = bookBasePctY;
-        float targetScale = 1.0f;
-        GetBookTargets(targetPctX, targetPctY, targetScale, bookBasePctX, bookBasePctY);
+        float pctX;
+        float pctY;
+        float scale;
+        GetBookTargets(pctX, pctY, scale, bookWidthSetting.base, bookHeightSetting.base);
 
-        // ease position offset and custom scale from (0, 1.0) at the 3D preview spot to full effect at the open reading pose
-        const float denom    = openBook.readingY - dispY;
-        const float progress = std::abs(denom) > 1.0f ? std::clamp((openBook.basePos.y - dispY) / denom, 0.0f, 1.0f) : 1.0f;
-
-        // moved from where the game opened it by the share of the screen between there and where it's wanted. BookMenu's camera looks back
-        // along its depth, so further right on screen is less x, for a note as for a book. its view is ~0.1792 high per unit of depth, and
-        // the same width on any screen shape, as the item preview's is, measured at 21:9 from how far the sliders take a book edge to edge
+        // only for sliders changed while it's open. x is flipped, as BookMenu's camera faces the other way, and the view's size was
+        // measured in game at 21:9
         constexpr float BOOK_HEIGHT_PER_DEPTH = 0.1792f;
         constexpr float BOOK_WIDTH_PER_DEPTH  = 0.2848f;
-        const float depth  = std::abs(openBook.readingY) > 1.0f ? std::abs(openBook.readingY) : 196.0f;
-        const float unitsH = BOOK_HEIGHT_PER_DEPTH * depth;
-        const float unitsW = BOOK_WIDTH_PER_DEPTH * depth;
+        const float        depth = std::abs(openBook.basePos.y);
         const RE::NiPoint3 delta{
-            -(targetPctX - bookBasePctX) * unitsW * progress,
+            -(pctX - openedBookPctX) * BOOK_WIDTH_PER_DEPTH * depth,
             0.0f,
-            -(targetPctY - bookBasePctY) * unitsH * progress
+            -(pctY - openedBookPctY) * BOOK_HEIGHT_PER_DEPTH * depth
         };
-        const float scaleMult = Lerp(1.0f, targetScale, progress);
 
         const RE::NiPoint3 desiredPos   = openBook.basePos + delta;
-        const float        desiredScale = openBook.baseScale * scaleMult;
+        const float        desiredScale = openBook.baseScale * scale / openedBookScale;
 
         if (node->local.translate != desiredPos || node->local.scale != desiredScale) {
             node->local.translate = desiredPos;

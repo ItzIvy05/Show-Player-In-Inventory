@@ -121,21 +121,31 @@ namespace
         return edge / width;
     }
 
-    // the left edge of the space for the player, right of the item list
+    // a book's open, over an item menu or read in the world, and how far the framing's eased over for it, 0 to 1
+    bool  readingBook = false;
+    float bookPan     = 0.0f;
+
+    // where the item list ends and the player's space begins. there's no list when reading in the world, so we use the last one we saw,
+    // or a close guess, to keep the framing the same as reading from a menu
     float GetListEdge()
     {
-        auto* ui = RE::UI::GetSingleton();
-        return GetMenuListEdge<RE::InventoryMenu>(ui)
+        static std::optional<float> lastEdge;
+
+        auto*      ui   = RE::UI::GetSingleton();
+        const auto edge = GetMenuListEdge<RE::InventoryMenu>(ui)
             .or_else([&] { return GetMenuListEdge<RE::MagicMenu>(ui); })
             .or_else([&] { return GetMenuListEdge<RE::BarterMenu>(ui); })
             .or_else([&] { return GetMenuListEdge<RE::ContainerMenu>(ui); })
-            .or_else([&] { return GetMenuListEdge<RE::GiftMenu>(ui); })
-            .or_else([&] {
-                const ImVec2 display = FUCK::GetDisplaySize();
-                const float  aspect  = display.y > 0.0f ? display.x / display.y : NORMAL_ASPECT;
-                return std::optional{ DEFAULT_LIST_EDGE * NORMAL_ASPECT / std::max(aspect, NORMAL_ASPECT) };
-            })
-            .value();
+            .or_else([&] { return GetMenuListEdge<RE::GiftMenu>(ui); });
+        if (edge) {
+            lastEdge = edge;
+            return *edge;
+        }
+
+        const ImVec2 display = FUCK::GetDisplaySize();
+        const float  aspect  = display.y > 0.0f ? display.x / display.y : NORMAL_ASPECT;
+        const float  share   = NORMAL_ASPECT / std::max(aspect, NORMAL_ASPECT);
+        return readingBook ? lastEdge.value_or(0.5f + (DEFAULT_LIST_EDGE - 0.5f) * share) : DEFAULT_LIST_EDGE * share;
     }
 
     // the automatic frame shift on wider screens: a base amount for 21:9 (43:18), extra outside crafting menus, and more for 32:9
@@ -152,10 +162,6 @@ namespace
     {
         return Settings::values.tilt * RE::NI_PI / 180.0f;
     }
-
-    // a book's open, over an item menu or read in the world, and how far the framing's eased over for it, 0 to 1
-    bool  readingBook = false;
-    float bookPan     = 0.0f;
 
     // the magic menu's spell preview, framed further right
     bool spellFramed = false;
