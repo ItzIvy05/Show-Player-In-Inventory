@@ -276,7 +276,7 @@ namespace
 
     BookSpot AutoBookSpot()
     {
-        constexpr BookSpot NORMAL{ -260.0f, 1.0f };
+        constexpr BookSpot NORMAL{ -215.0f, 1.0f };
         constexpr BookSpot WIDE{ -350.0f, 1.2f };
 
         const float t = std::clamp((Aspect() - 16.0f / 9.0f) / (43.0f / 18.0f - 16.0f / 9.0f), 0.0f, 1.0f);

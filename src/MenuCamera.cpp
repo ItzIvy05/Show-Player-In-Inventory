@@ -154,8 +154,9 @@ namespace
     constexpr float WIDE_FRAME_SHIFT_SUPER = -0.4f;
     constexpr float WIDE_ASPECT            = 43.0f / 18.0f;
     constexpr float SUPER_WIDE_ASPECT      = 32.0f / 9.0f;
-    constexpr float BOOK_FRAME_SHIFT       =  0.2f;  // reading, right of where they are at 16:9
-    constexpr float BOOK_EDGE_ROOM         =  0.5f;  // and no nearer the screen's right edge than this, in half its height
+    constexpr float BOOK_FRAME_SHIFT       =  0.28f;  // reading, right of where they are at 16:9
+    constexpr float WIDE_BOOK_FRAME_SHIFT  =  0.2f;   // and from 21:9 up, eased between
+    constexpr float BOOK_EDGE_ROOM         =  0.5f;   // and no nearer the screen's right edge than this, in half its height
 
     // the Tilt Offset, in radians
     float GetTilt()
@@ -265,7 +266,8 @@ namespace
         // and not off the screen's edge, with a Horizontal Offset of the user's that puts them near it already
         if (bookPan > 0.0f) {
             const float reading = bookPan * bookPan * (3.0f - 2.0f * bookPan);
-            const float book    = std::max(x, std::min(base + Settings::values.frameShift + BOOK_FRAME_SHIFT, aspect - BOOK_EDGE_ROOM));
+            const float shift   = BOOK_FRAME_SHIFT + (WIDE_BOOK_FRAME_SHIFT - BOOK_FRAME_SHIFT) * WideShare();
+            const float book    = std::max(x, std::min(base + Settings::values.frameShift + shift, aspect - BOOK_EDGE_ROOM));
             x += (book - x) * reading;
         }
 
