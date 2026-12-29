@@ -1772,6 +1772,16 @@ void MenuCamera::Update(float interval)
     }
     lastUpdate = now;
 
+    // the game times its menus in whole milliseconds, so at a high frame rate the steps are uneven. averaged, they're even and still add up
+    // to the same time
+    constexpr float AVERAGE_RATE = 0.1f;
+    constexpr float MAX_STEP     = 0.1f;
+    static float    step         = 1.0f / 60.0f;
+    if (interval > 0.0f) {
+        step     = std::lerp(step, std::min(interval, MAX_STEP), AVERAGE_RATE);
+        interval = step;
+    }
+
     // shownMenu stays the inventory when it switches over to magic, as the two share a view
     constexpr float READIED_SETTLE = 0.5f;  // seconds
     readiedChangeFor = IsReadiedNow() == handsReadied ? 0.0f : readiedChangeFor + interval;
