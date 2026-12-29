@@ -437,7 +437,8 @@ namespace
     constexpr float STOCK_CARD_WIDTH = 428.5f;
 
     // with Auto-Adjustment, the room left between the card and the bar along the bottom, in the movie's pixels
-    constexpr float AUTO_CARD_BAR_GAP = 32.0f;
+    constexpr float AUTO_CARD_BAR_GAP  = 32.0f;
+    constexpr float AUTO_FRAME_BAR_GAP = 10.0f;  // moreHUD's large card, which is taller
     constexpr float SMALLEST_CARD    = 0.6f;  // of the stock card's width
 
     Layout CheckLayout(RE::GFxMovieView* view)
@@ -504,83 +505,58 @@ namespace
         }
     }
 
-    // moreHUD Inventory Edition's container, which it places by the card's holder itself as the card's frame changes, and sizes once as
-    // it loads. between those, it's kept where it put it from the holder and scaled with the card, so it follows ours
+    // moreHUD Inventory Edition's large card. moreHUD puts its frame where the card's holder is as an item's selected, inside a container it
+    // leaves alone. so the container makes up for however far the holder's moved since, and for our scaling
     struct MoreHUD
     {
-        bool  sized      = false;
-        float scaleX     = 100.0f;  // its own size
-        float scaleY     = 100.0f;
-        float lastScaleX = 0.0f;
-        float lastScaleY = 0.0f;
-        bool  placed     = false;
-        float fromX      = 0.0f;  // its place from the holder, as it would be with the card at the menu's size
-        float fromY      = 0.0f;
-        float lastX      = 0.0f;
-        float lastY      = 0.0f;
+        bool  placed  = false;  // never with its small card, which has no frame
+        float x       = 0.0f;   // the frame, in the container
+        float y       = 0.0f;
+        float holderX = 0.0f;   // the holder as the frame was put there
+        float holderY = 0.0f;
+        float height  = 0.0f;
     };
     MoreHUD moreHUD;
 
-    bool GetMoreHUD(RE::GFxMovieView* view, RE::GFxValue& clip, float& x, float& y, float& scaleX, float& scaleY)
-    {
-        return view->GetVariable(&clip, "_root.AHZItemCardContainer") && clip.IsDisplayObject() && GetNumber(clip, "_x", x) &&
-               GetNumber(clip, "_y", y) && GetNumber(clip, "_xscale", scaleX) && GetNumber(clip, "_yscale", scaleY);
-    }
-
-    // what it's set itself since, read before the card's moved this frame, as it placed it by where the holder was
+    // read before the card's moved this frame, as the frame went by where the holder was
     void TrackMoreHUD(RE::GFxMovieView* view, float holderX, float holderY)
     {
-        RE::GFxValue clip;
+        RE::GFxValue frame;
         float x;
         float y;
-        float scaleX;
-        float scaleY;
-        if (!GetMoreHUD(view, clip, x, y, scaleX, scaleY)) {
+        if (!view->GetVariable(&frame, "_root.AHZItemCardContainer.AHZmoreHUDInventory_mc") || !frame.IsDisplayObject() || !GetNumber(frame, "_x", x) ||
+            !GetNumber(frame, "_y", y)) {
             moreHUD = {};
             return;
         }
-        if (!moreHUD.sized || scaleX != moreHUD.lastScaleX || scaleY != moreHUD.lastScaleY) {
-            moreHUD.sized      = true;
-            moreHUD.scaleX     = scaleX;
-            moreHUD.scaleY     = scaleY;
-            moreHUD.lastScaleX = scaleX;
-            moreHUD.lastScaleY = scaleY;
+        if ((x != 0.0f || y != 0.0f) && (!moreHUD.placed || x != moreHUD.x || y != moreHUD.y)) {
+            moreHUD = { true, x, y, holderX, holderY };
         }
-        if (!moreHUD.placed || x != moreHUD.lastX || y != moreHUD.lastY) {
-            // it centres itself on the card by its width as it is, so what our scaling adds to that comes off
-            float       width    = 0.0f;
-            const float scaledBy = moreHUD.scaleX > 0.0f ? scaleX / moreHUD.scaleX : 1.0f;
-            GetNumber(clip, "_width", width);
-            moreHUD.placed = true;
-            moreHUD.fromX  = x - holderX + (scaledBy > 0.0f ? (width - width / scaledBy) * 0.5f : 0.0f);
-            moreHUD.fromY  = y - holderY;
-            moreHUD.lastX  = x;
-            moreHUD.lastY  = y;
-        }
+        GetNumber(frame, "_height", moreHUD.height);
     }
 
-    // scaled from the holder's origin as the card is, and centred again for its larger width
+    // the frame's bottom from the holder, as it would be at the menu's own size
+    float MoreHUDBottom()
+    {
+        return moreHUD.y - moreHUD.holderY + moreHUD.height;
+    }
+
     void HoldMoreHUD(RE::GFxMovieView* view)
     {
-        RE::GFxValue clip;
-        float x;
-        float y;
-        float scaleX;
-        float scaleY;
-        if (!moreHUD.placed || card.baseScale <= 0.0f || !GetMoreHUD(view, clip, x, y, scaleX, scaleY)) {
+        RE::GFxValue container;
+        if (!moreHUD.placed || card.baseScale <= 0.0f || !view->GetVariable(&container, "_root.AHZItemCardContainer") || !container.IsDisplayObject()) {
             return;
         }
-        const float by = card.scale / card.baseScale;
-        const auto  set = [&](const char* member, float now, float to, float& last) {
-            if (std::abs(now - to) >= 0.01f) {
-                clip.SetMember(member, to);
-                GetNumber(clip, member, last);  // as Flash keeps it, rounded to its twips
+        const float by  = card.scale / card.baseScale;
+        const auto  set = [&](const char* member, float to) {
+            if (float now; GetNumber(container, member, now) && std::abs(now - to) >= 0.06f) {
+                container.SetMember(member, to);
             }
         };
-        set("_xscale", scaleX, moreHUD.scaleX * by, moreHUD.lastScaleX);
-        set("_yscale", scaleY, moreHUD.scaleY * by, moreHUD.lastScaleY);
-        set("_x", x, card.x + moreHUD.fromX * by, moreHUD.lastX);
-        set("_y", y, card.y + moreHUD.fromY * by, moreHUD.lastY);
+        set("_xscale", 100.0f * by);
+        set("_yscale", 100.0f * by);
+        set("_x", card.x - moreHUD.holderX * by);
+        set("_y", card.y - moreHUD.holderY * by);
     }
 
     // a bench's description, moved by its offset from where the menu put it, or with Auto-Adjustment centred over the card, which goes to
@@ -774,7 +750,12 @@ namespace
                 Rect         under;
                 if (card.hasCentre && view->GetVariable(&bar, path) && bar.IsDisplayObject() && GetBounds(view, bar, under)) {
                     const float bottom = card.parentShiftY + toY + card.bottomOffset * toScale;
-                    toY += std::max(under.top - AUTO_CARD_BAR_GAP - bottom, 0.0f);
+                    if (moreHUD.placed && card.baseScale > 0.0f) {
+                        // by its frame, up or down, so it's clear of the bar and in the same place in every menu
+                        toY = under.top - AUTO_FRAME_BAR_GAP - card.parentShiftY - MoreHUDBottom() * toScale / card.baseScale;
+                    } else {
+                        toY += std::max(under.top - AUTO_CARD_BAR_GAP - bottom, 0.0f);
+                    }
                     break;
                 }
             }
@@ -1160,4 +1141,4 @@ namespace ItemDisplay
         PlaceMenuDescription(view, true);
     }
 
-}
+}
