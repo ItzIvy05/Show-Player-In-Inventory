@@ -1421,6 +1421,8 @@ void MenuCamera::Start(std::string_view menuName)
     // whoever's shown in the player's place can be in a seat or bed of their own, so isn't turned by hand either
     const bool otherSeated   = shownOther && shownOther->AsActorState()->GetSitSleepState() != RE::SIT_SLEEP_STATE::kNormal;
     const bool turnable      = !shownOther && !crafting && !riding && !holding;
+    // opened over RaceMenu, it eases in from the view there, so the game's camera isn't moved out of the way first, or it'd start from that
+    const bool overRaceMenu  = RE::UI::GetSingleton()->IsMenuOpen(RE::RaceSexMenu::MENU_NAME);
     const bool turnCharacter = turnable && Settings::values.turnCharacter && !fromBehind && !seated;
     const bool cameraToFront = !shownMerchant && !crafting && !moving && !fromBehind && (!turnCharacter || (talking && shownFollower));
 
@@ -1434,7 +1436,7 @@ void MenuCamera::Start(std::string_view menuName)
     const bool flying = riddenRace && riddenRace->data.flags.any(RE::RACE_DATA::Flag::kFlies);
     bool frontCorner = false;
     const float framingReach = FramingReach((gift && shownFollower) || (Settings::values.upperBody && !previewShowsPlayer));
-    if (const auto chest = cameraToFront && !lying && !flying && !furnitureBase ? ChestOf(subject) : std::nullopt) {
+    if (const auto chest = cameraToFront && !lying && !flying && !furnitureBase && !overRaceMenu ? ChestOf(subject) : std::nullopt) {
         auto* cameraRoot = camera->cameraRoot.get();
         const RE::NiPoint3 eye = cameraRoot ? cameraRoot->world.translate : player->GetPosition();
         const float facing = subject->GetAngleZ();
@@ -1472,7 +1474,7 @@ void MenuCamera::Start(std::string_view menuName)
 
     // a view carried on from the game's camera is turned clear of any wall behind where the framing will put it. the others are placed
     // above, or by FUCK, and a moving view stays behind
-    const bool carriedOn = !shownMerchant && !shownVictim && !bench && !furnitureBase && !moving && !riding && !lying && !cameraToFront && !freshBase;
+    const bool carriedOn = !shownMerchant && !shownVictim && !bench && !furnitureBase && !moving && !riding && !lying && !cameraToFront && !freshBase && !overRaceMenu;
     if (carriedOn) {
         AimClearOfWalls(subject, camera, framingReach, { subject, player, horse.get() });
     }
@@ -1500,8 +1502,9 @@ void MenuCamera::Start(std::string_view menuName)
     if (!moving && turnCharacter) {
         options.flags |= FUCK::CameraSessionFlags::kFaceCamera;
     }
-    // opens on a conversation camera's view, so the handover doesn't jump, and on the game's while a looting animation's script held it
-    if (talking || easeIn) {
+    // opens on a conversation camera's view, so the handover doesn't jump, and on the game's while a looting animation's script held it,
+    // or RaceMenu's
+    if (talking || easeIn || overRaceMenu) {
         options.flags |= FUCK::CameraSessionFlags::kStartFromView;
     }
     // whatever Turn Character says, as the view behind is only for while they're moving
