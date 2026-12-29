@@ -243,6 +243,73 @@ namespace
         middleHigh->animationVariableCache = manager ? &manager->variableCache : nullptr;
     }
 
+    // what each weapon in hand animates with, a bow's string for one, by the weapons themselves, which own them. one just equipped can
+    // still be in the buffered set
+    std::vector<ManagerPtr> WeaponGraphs(RE::PlayerCharacter* player)
+    {
+        std::vector<ManagerPtr> graphs;
+        const auto add = [&](const auto& objects) {
+            for (const auto& object : objects) {
+                const auto graph = object.weaponManager ? object.weaponManager->animationGraphManager : ManagerPtr{};
+                if (graph && std::ranges::none_of(graphs, [&](const auto& other) { return other.get() == graph.get(); })) {
+                    graphs.push_back(graph);
+                }
+            }
+        };
+        for (const bool firstPerson : { false, true }) {
+            if (const auto& biped = player->GetBiped(firstPerson)) {
+                add(biped->objects);
+                add(biped->bufferedObjects);
+            }
+        }
+        return graphs;
+    }
+
+    // they hang on the player's graphs, moved by their events, and one equipped in the menu goes on the stand-in alone. so they're added to
+    // the graphs coming in, or a bow's string is left behind. the game keeps a flag in the low bit of each pointer in the list, so they're
+    // read and moved as numbers, never as the smart pointers they're declared as. only those still in hand, as the rest may be gone
+    void CarryWeaponGraphs(RE::PlayerCharacter* player, const ManagerPtr& from, const ManagerPtr& to)
+    {
+        constexpr std::uintptr_t FLAG = 1;
+
+        const auto inHand = WeaponGraphs(player);
+        const auto slots  = [](const ManagerPtr& manager) {
+            auto& graphs = manager->subManagers;
+            return std::span{ reinterpret_cast<std::uintptr_t*>(graphs.data()), graphs.size() };
+        };
+        const auto find = [&](std::uintptr_t slot) {
+            return std::ranges::find_if(inHand, [&](const auto& graph) { return reinterpret_cast<std::uintptr_t>(graph.get()) == (slot & ~FLAG); });
+        };
+
+        std::vector<std::uintptr_t> carried;
+        {
+            RE::BSSpinLockGuard guard{ from->GetRuntimeData().dependentManagerLock };
+            std::ranges::copy_if(slots(from), std::back_inserter(carried), [&](std::uintptr_t slot) { return find(slot) != inHand.end(); });
+        }
+
+        RE::BSSpinLockGuard guard{ to->GetRuntimeData().dependentManagerLock };
+        auto&               graphs = to->subManagers;
+        for (std::uint32_t i = graphs.size(); i-- > 0;) {
+            if (const auto on = slots(to); find(on[i]) == inHand.end()) {
+                std::copy(on.begin() + i + 1, on.end(), on.begin() + i);
+                on.back() = 0;
+                graphs.pop_back();
+            }
+        }
+        for (const auto slot : carried) {
+            if (std::ranges::any_of(slots(to), [&](std::uintptr_t other) { return (other & ~FLAG) == (slot & ~FLAG); })) {
+                continue;
+            }
+            // held by its weapon and by the list above. any more is the game's list counting too, so this one has to
+            constexpr std::uint32_t OURS = 2;
+            if (const auto& graph = *find(slot); graph->GetRefCount() > OURS) {
+                graph->IncRef();
+            }
+            graphs.push_back(nullptr);
+            slots(to).back() = slot;
+        }
+    }
+
     // the engine binds channels that copy live actor values (speed, direction, turn) into the graph each update. without them the
     // stand-in hears nothing of the world and stands idle
     void Quiet(RE::PlayerCharacter* player)
@@ -345,6 +412,7 @@ namespace
             PutBackByHand(middleHigh, standIn);
             return false;
         }
+        CarryWeaponGraphs(player, standIn, middleHigh->animationGraphManager);
         MatchActive(player, standIn->GetRuntimeData().activeGraph);
         for (int i = 0; i < 4; ++i) {
             if (had[i]) {
@@ -464,6 +532,7 @@ namespace MenuPose
             standIn.reset();
             return;
         }
+        CarryWeaponGraphs(player, world, standIn);
         active      = true;
         speedAtOpen = middleHigh->currentMovementSpeed;
         MatchActive(player, world->GetRuntimeData().activeGraph);
@@ -514,6 +583,7 @@ namespace MenuPose
             logger::warn("[MenuPose] the engine didn't take the world graph back, so it went back by hand.");
             PutBackByHand(middleHigh, world);
         }
+        CarryWeaponGraphs(player, standIn, world);
         // the parked graph is bound to the skeleton it was built on, so a 3D rebuilt in the menu gets it bound again as a load does
         if (player->Get3D1(false) != world3D[0] || player->Get3D1(true) != world3D[1]) {
             static REL::Relocation<BindTo3D_t> bind{ BIND_TO_3D };
