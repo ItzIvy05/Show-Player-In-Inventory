@@ -7,7 +7,7 @@ namespace
     using ManagerPtr = RE::BSTSmartPointer<RE::BSAnimationGraphManager>;
     using GraphSink  = RE::BSTEventSink<RE::BSAnimationGraphEvent>;
 
-    // the reference's graph build (the Load3D path when the holder has no manager), the holder's install, and its bind to the loaded 3D
+    // building a graph, installing it on its holder, and binding it to the loaded 3D
     using BuildGraphs_t = void(RE::TESObjectREFR*);
     using Install_t     = bool(RE::IAnimationGraphManagerHolder*, ManagerPtr&);
     using BindTo3D_t    = bool(RE::IAnimationGraphManagerHolder*);
@@ -15,7 +15,7 @@ namespace
     const REL::RelocationID INSTALL     { 32156, 32900 };
     const REL::RelocationID BIND_TO_3D  { 32150, 32894 };
 
-    // part of the view switch: makes the other of the player's two graphs (body, first person) the active one, whichever that is
+    // part of the view switch: swaps which of the player's two graphs (body, first person) is active
     using FlipActive_t = void(RE::PlayerCharacter*);
     const REL::RelocationID FLIP_ACTIVE { 39650, 40737 };
 
@@ -33,8 +33,7 @@ namespace
     float        speedAtOpen = 0.0f;
     RE::NiPoint3 locationAtOpen;
 
-    // Feet of Skyrim's own foot IK ignores the graph's switch, so its master switch (FoS::Options' first member, from its PDB) is
-    // turned off for the menu, on the one build it was read from
+    // Feet of Skyrim does its own foot IK, so its master switch is off for the menu, on the one build it was read from
     constexpr std::uint32_t  FOS_STAMP       = 0x6A5971C6;
     constexpr std::uint32_t  FOS_SIZE        = 0x111000;
     constexpr std::uintptr_t FOS_ENABLED_RVA = 0xFBE40;
@@ -82,8 +81,7 @@ namespace
         }
     }
 
-    // what the hands hold. an equip in a menu reaches only the stand-in, so a change means the parked graph is stale and the world gets
-    // a fresh one
+    // what the hands hold. an equip in a menu only reaches the stand-in, so after a change the world gets a fresh graph
     struct Gear
     {
         RE::TESForm* right = nullptr;
@@ -104,13 +102,13 @@ namespace
     bool finishedSheathe  = false;  // opened mid-sheathe, so the stand-in played it out and isn't kept
     bool standInSneaking  = false;  // the stand-in's crouched, kept with it
 
-    // stepped inside one paused frame, so a draw or sheathe has played out before anything's drawn. 2 s reaches the end of any vanilla
-    // clip, and 1.2 s past it lets it blend into its idle
+    // stepped inside one paused frame, so a draw or sheathe is over before anything's drawn. 2 s covers any vanilla clip, and
+    // 1.2 s more its blend into idle
     constexpr float STEP         = 1.0f / 30.0f;
     constexpr int   SEEK_STEPS   = 60;
     constexpr int   SETTLE_STEPS = 36;
 
-    // queued under the pause, a draw or sheathe sound would play as the menu closes
+    // queued while paused, the sound of a draw or sheathe would play as the menu closes
     class EquipSoundsMuted
     {
     public:
@@ -168,8 +166,7 @@ namespace
         return arrived;
     }
 
-    // a fresh graph stands upright whatever the player's doing, so one sneaking is crouched on whichever graph is in, as the game would
-    // once they pressed sneak, and stood back up if they've stopped
+    // a fresh graph stands upright, so it's crouched to match a player who's sneaking, or stood back up if they've stopped
     void MatchSneak(RE::PlayerCharacter* player, bool& crouched)
     {
         const bool sneaking = player->IsSneaking();
@@ -186,8 +183,7 @@ namespace
         crouched = sneaking;
     }
 
-    // a fresh graph stands unarmed whatever's held, so a weapon that's out is drawn on it. mid-draw or mid-sheathe the weapon is still
-    // where it started, so the whole move is played: a draw lands drawn, a sheathe draws and then sheathes
+    // a fresh graph stands unarmed, so a weapon that's out is drawn on it. one caught mid-draw or mid-sheathe plays the whole move
     void MatchWeapon(RE::PlayerCharacter* player)
     {
         using WS = RE::WEAPON_STATE;
@@ -215,7 +211,7 @@ namespace
         }
     }
 
-    // drawn again on the stand-in if something put it away, so the parked graph comes back to the weapon it was caught with
+    // drawn again if something put it away, so the parked graph comes back to the weapon it was caught with
     void RestoreWeapon(RE::PlayerCharacter* player)
     {
         auto* state = player->AsActorState();
@@ -243,8 +239,7 @@ namespace
         middleHigh->animationVariableCache = manager ? &manager->variableCache : nullptr;
     }
 
-    // what each weapon in hand animates with, a bow's string for one, by the weapons themselves, which own them. one just equipped can
-    // still be in the buffered set
+    // the graphs of the weapons in hand, as a bow's string has its own. one just equipped can still be in the buffered set
     std::vector<ManagerPtr> WeaponGraphs(RE::PlayerCharacter* player)
     {
         std::vector<ManagerPtr> graphs;
@@ -265,9 +260,8 @@ namespace
         return graphs;
     }
 
-    // they hang on the player's graphs, moved by their events, and one equipped in the menu goes on the stand-in alone. so they're added to
-    // the graphs coming in, or a bow's string is left behind. the game keeps a flag in the low bit of each pointer in the list, so they're
-    // read and moved as numbers, never as the smart pointers they're declared as. only those still in hand, as the rest may be gone
+    // weapon graphs hang on the player's, and one equipped in the menu only goes on the stand-in. so they're moved to whichever
+    // graph comes in, or a bow's string stops moving. the game keeps a flag in each pointer's low bit, so they're handled as numbers
     void CarryWeaponGraphs(RE::PlayerCharacter* player, const ManagerPtr& from, const ManagerPtr& to)
     {
         constexpr std::uintptr_t FLAG = 1;
@@ -300,7 +294,7 @@ namespace
             if (std::ranges::any_of(slots(to), [&](std::uintptr_t other) { return (other & ~FLAG) == (slot & ~FLAG); })) {
                 continue;
             }
-            // held by its weapon and by the list above. any more is the game's list counting too, so this one has to
+            // two refs are ours: the weapon's and inHand's. any more means the game's list counts too, so this one has to
             constexpr std::uint32_t OURS = 2;
             if (const auto& graph = *find(slot); graph->GetRefCount() > OURS) {
                 graph->IncRef();
@@ -310,8 +304,7 @@ namespace
         }
     }
 
-    // the engine binds channels that copy live actor values (speed, direction, turn) into the graph each update. without them the
-    // stand-in hears nothing of the world and stands idle
+    // bound channels copy the actor's speed, direction, and turn into the graph, so without them the stand-in stays idle
     void Quiet(RE::PlayerCharacter* player)
     {
         standIn->boundChannels.clear();
@@ -319,12 +312,12 @@ namespace
         player->SetGraphVariableFloat("Speed", 0.0f);
         player->SetGraphVariableFloat("Direction", 0.0f);
         player->SetGraphVariableFloat("TurnDelta", 0.0f);
-        // foot IK reaches for ground the caught pose isn't on, so after a fall the body sits too high or low. off on the stand-in only
+        // foot IK reaches for ground the stand-in isn't on, so after a fall the body sits too high or low
         player->SetGraphVariableBool("bHumanoidFootIKDisable", true);
         HoldFeetOfSkyrim();
     }
 
-    // a cast carries on through a menu on the world graph, which a stand-in would cut off, so the player keeps their own then
+    // a stand-in would cut off a cast that carries on through the menu, so the player keeps their own graph then
     bool Casting(RE::PlayerCharacter* player)
     {
         for (const auto source : { RE::MagicSystem::CastingSource::kLeftHand, RE::MagicSystem::CastingSource::kRightHand,
@@ -348,8 +341,7 @@ namespace
         return address >= game.first && address < game.second;
     }
 
-    // other plugins' sinks for the world graph's events, which a fresh graph is built without. the game's own are left to the build,
-    // which adds what it needs, as some go with the graph torn down
+    // other plugins' sinks for the world graph's events, which a fresh graph lacks. the build adds the game's own
     std::vector<GraphSink*> PluginSinks(const ManagerPtr& manager)
     {
         std::vector<GraphSink*> sinks;
@@ -371,8 +363,7 @@ namespace
         return sinks;
     }
 
-    // other plugins' sinks back on the world graph, as a fresh one's built without them and the engine's install may let them go, so
-    // they keep hearing the player's events. Attack Trails, for one, only adds its own again for a new 3D
+    // put back on the world graph, as some plugins only add their sinks again for a new 3D
     void Rejoin(RE::PlayerCharacter* player)
     {
         for (auto* sink : worldSinks) {
@@ -382,8 +373,8 @@ namespace
         worldSinks.clear();
     }
 
-    // the view switches while one graph's in for the other, so each takes up the active one where the other left it. otherwise the flips
-    // land on the wrong one, and every second menu opened from first person has the player's events on the first person graph
+    // the view can switch while a graph's swapped out, so each takes the active one from the other. otherwise every second menu
+    // opened from first person sends the player's events to the wrong graph
     void MatchActive(RE::PlayerCharacter* player, std::uint32_t wanted)
     {
         auto* middleHigh = MiddleHigh(player);
@@ -395,7 +386,7 @@ namespace
         flip(player);
     }
 
-    // the stand-in followed the equips, so its hand state goes into a fresh world graph, and a weapon that's out is drawn on it
+    // the stand-in followed the equips, so a fresh world graph takes its hand state, and draws a weapon that's out
     bool Rebuild(RE::PlayerCharacter* player, RE::MiddleHighProcessData* middleHigh)
     {
         std::int32_t hand[4]{};
@@ -429,10 +420,8 @@ namespace
         return true;
     }
 
-    // the use of a potion, food or ingredient, which another plugin can have taken over to play it on the player's graph, listening for
-    // its events there. on the stand-in that's lost as the menu closes, so the item's never used and the next can't be, so the world
-    // graph's put back first. only where a plugin has the call, as the swap shows in the pose. hooked as the first menu opens, so it's
-    // ahead of theirs, made as the game loaded
+    // another plugin can play using a potion, food, or ingredient on the player's graph, and wait for its events. those are lost
+    // with the stand-in, so the world graph goes back first. hooked as the first menu opens, to be ahead of theirs
     struct UseItemHook
     {
         static void Use(RE::ActorEquipManager* a_self, RE::Actor* a_actor, RE::TESBoundObject* a_object, std::uint64_t a_unk)
@@ -515,7 +504,7 @@ namespace MenuPose
             install(holder, standIn);
         } else {
             standIn.reset();
-            // off by hand, as the engine's own null path tears the old manager down, and it has to come back as caught
+            // by hand, as the engine would tear down the old manager, which has to come back as caught
             middleHigh->animationGraphManager.reset();
             middleHigh->animationVariableCache = nullptr;
             static REL::Relocation<BuildGraphs_t> build{ BUILD_GRAPHS };
@@ -562,8 +551,7 @@ namespace MenuPose
         }
         middleHigh->currentMovementSpeed = speedAtOpen;
 
-        // a 3D rebuilt in the menu (a preset loaded) leaves the parked graph on a skeleton that's gone, and binding it again can fail, so
-        // the world gets a fresh graph then too
+        // a 3D rebuilt in the menu leaves the parked graph on a skeleton that's gone, so the world gets a fresh one then too
         const Gear now     = GearOf(player);
         const bool rebuilt = player->Get3D1(false) != world3D[0] || player->Get3D1(true) != world3D[1];
         standInGear        = now;
@@ -584,7 +572,7 @@ namespace MenuPose
             PutBackByHand(middleHigh, world);
         }
         CarryWeaponGraphs(player, standIn, world);
-        // the parked graph is bound to the skeleton it was built on, so a 3D rebuilt in the menu gets it bound again as a load does
+        // the parked graph is bound to the skeleton it was built on, so a 3D rebuilt in the menu needs it bound again
         if (player->Get3D1(false) != world3D[0] || player->Get3D1(true) != world3D[1]) {
             static REL::Relocation<BindTo3D_t> bind{ BIND_TO_3D };
             const bool bound = bind(holder);
@@ -601,8 +589,7 @@ namespace MenuPose
         }
     }
 
-    // held still and at a speed of 0, so the camera's turn reads them as stopped. no graph reads it: the world's is parked and the
-    // stand-in has no channels
+    // held at a speed of 0, so the camera's turn reads them as stopped
     void Hold()
     {
         if (!active) {
@@ -626,7 +613,7 @@ namespace MenuPose
 
     void Reset()
     {
-        // the world graph back first, so the load tears down what it built. the stand-in goes, as its skeleton is about to
+        // the world graph back first, so the load tears down what it built. the stand-in goes with its skeleton
         ReleaseFeetOfSkyrim();
         if (active) {
             active = false;
