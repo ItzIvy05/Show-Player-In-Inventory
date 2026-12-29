@@ -833,12 +833,19 @@ namespace
         if (!biped) {
             return false;
         }
-        auto* skin = player->GetSkin();
+        // read in place, as GetWornArmor copies every piece of armour they own each time it's asked
+        std::vector<const RE::TESForm*> worn{ player->GetSkin() };
+        if (const auto* changes = player->GetInventoryChanges(); changes && changes->entryList) {
+            for (const auto* entry : *changes->entryList) {
+                if (entry && entry->object && entry->object->IsArmor() && entry->IsWorn()) {
+                    worn.push_back(entry->object);
+                }
+            }
+        }
         constexpr std::uint32_t ARMOR_SLOTS = 32;
         for (std::uint32_t i = 0; i < ARMOR_SLOTS; ++i) {
-            auto* item = biped->objects[i].item;
-            auto* armor = item ? item->As<RE::TESObjectARMO>() : nullptr;
-            if (armor && armor != skin && armor != player->GetWornArmor(static_cast<RE::BGSBipedObjectForm::BipedObjectSlot>(1u << i))) {
+            const auto* item = biped->objects[i].item;
+            if (item && item->IsArmor() && std::ranges::find(worn, item) == worn.end()) {
                 return true;
             }
         }
@@ -2065,7 +2072,10 @@ void MenuCamera::HidePlayer()
     for (auto& part : node->GetChildren()) {
         if (part && !part->GetAppCulled()) {
             part->SetAppCulled(true);
-            hiddenParts.emplace_back(part);
+            // something can show one again each frame, and it's only listed once
+            if (std::ranges::find(hiddenParts, part) == hiddenParts.end()) {
+                hiddenParts.emplace_back(part);
+            }
         }
     }
 }
@@ -2250,4 +2260,4 @@ void MenuCamera::OnCameraUpdate(FUCK::CameraControlState& state, float)
 void MenuCamera::OnCameraTakenOver()
 {
     logger::info("[MenuCamera] Another plugin took the camera.");
-}
+}
