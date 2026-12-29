@@ -1,5 +1,7 @@
 #include "ViewSwitchFix.h"
 
+#include "SpellHand.h"
+
 namespace
 {
     constexpr std::size_t PLAYER_UPDATE = 0xAD;
@@ -64,6 +66,7 @@ namespace
         static void Update(RE::PlayerCharacter* a_this, float a_delta)
         {
             _Update(a_this, a_delta);
+            SpellHand::SweepClosed();
 
             const bool thirdPerson = a_this->GetPlayerRuntimeData().playerFlags.isInThirdPersonMode;
             const bool switched = perspectiveSeeded && thirdPerson != lastThirdPerson;
