@@ -364,6 +364,26 @@ namespace
         return true;
     }
 
+    // the card's left and right edges, from its background if it has a named one, as moreHUD can stretch the text past them
+    bool GetCardSides(RE::GFxMovieView* view, float& left, float& right)
+    {
+        for (const char* path : { "_root.Menu.ItemInfoHolder.ItemInfo", "_root.Menu_mc.itemCard", "_root.Menu_mc.ItemCard_mc" }) {
+            RE::GFxValue shown;
+            if (!view->GetVariable(&shown, path) || !shown.IsDisplayObject()) {
+                continue;
+            }
+            for (const char* name : { "background", "Enchanting_Background", "Enchanting_Slim_Background" }) {
+                RE::GFxValue background;
+                if (Rect rect; shown.GetMember(name, &background) && background.IsDisplayObject() && GetBounds(view, background, rect)) {
+                    left  = rect.left;
+                    right = rect.right;
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
     // the menus' stage is 1280 wide, and its middle stays at 640 however wide the screen is
     constexpr float STAGE_MIDDLE = 640.0f;
 
@@ -704,6 +724,7 @@ namespace
             if (card.onSpot || !IsCraftingMenu(view) || !GetBounds(view, shape, left, top, right)) {
                 return;
             }
+            GetCardSides(view, left, right);
             if (LoadSpots(); itemMenuCard.valid && IsAutoAdjust()) {
                 const float by   = itemMenuCard.width / ((right - left) * stretch);
                 const float spot = STAGE_MIDDLE + (itemMenuCard.centreX - itemMenuCard.width * 0.5f - STAGE_MIDDLE) / stretch;
@@ -748,6 +769,7 @@ namespace
             putOnSpot();
             // the spot is where the menu put the card, before it was moved
             if (Rect now; !IsCraftingMenu(view) && GetBounds(view, clip, now)) {
+                GetCardSides(view, now.left, now.right);
                 const float dx = card.baseX - x;
                 itemMenuCard = { true, (now.left + now.right) * 0.5f + dx, now.top + card.baseY - y, now.right - now.left };
                 SaveSpots();

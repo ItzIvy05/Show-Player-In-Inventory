@@ -59,7 +59,7 @@ namespace
         { "fSpotAspect",       &Settings::Values::spotAspect },
         { "fCardSpotX",        &Settings::Values::cardSpotX },
         { "fCardSpotTop",      &Settings::Values::cardSpotTop },
-        { "fCardSpotWidth",    &Settings::Values::cardSpotWidth },
+        { "fCardWidth",        &Settings::Values::cardSpotWidth },
         { "iVersion",          &Settings::Values::version },
     } };
 
