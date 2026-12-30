@@ -66,7 +66,8 @@ namespace
         float y     = 0.0f;
     };
     Moved requirementsMoved;
-    bool  areaRaised = false;  // the rotation area lifted to the top of the menu
+    bool  requirementsFade = false;  // once moved, they no longer fade with the card on their own
+    bool  areaRaised       = false;  // the rotation area lifted to the top of the menu
 
     // the card's spot in the item menus as they lay it out, before the offsets, which with Auto-Adjustment a bench's card is put on so
     // it sits, and the sliders place it, the same everywhere
@@ -609,6 +610,23 @@ namespace
         }
         requirements.GetDisplayInfo(&info);
 
+        // some benches leave them on before an item's highlighted, faded out with the card, and others never fill them in
+        RE::GFxValue itemCard;
+        RE::GFxValue field;
+        RE::GFxValue text;
+        float        alpha = 100.0f;
+        if (view->GetVariable(&itemCard, "_root.Menu.ItemInfoHolder.ItemInfo") && itemCard.IsDisplayObject()) {
+            GetNumber(itemCard, "_alpha", alpha);
+        }
+        const bool filled = !(requirements.GetMember("AdditionalDescription", &field) && field.IsDisplayObject() && field.GetMember("text", &text) &&
+                              text.IsString() && !*text.GetString());
+        const bool shown  = filled && info.GetVisible() && alpha > 0.0f;
+
+        // Flash stops a clip's own fades once a script moves it, so they're faded with the card from then on
+        if (float now; requirementsFade && GetNumber(requirements, "_alpha", now) && std::abs(now - alpha) > 0.5f) {
+            requirements.SetMember("_alpha", alpha);
+        }
+
         // where the menu put them, unless they're still where they were moved to, which with Auto-Adjustment off they're put back from
         auto& moved = requirementsMoved;
         if (moved.valid && (atX != moved.x || atY != moved.y)) {
@@ -624,9 +642,10 @@ namespace
             clip.SetMember("_visible", true);
             return;
         }
-        requirementsShown |= info.GetVisible();
+        // left empty, the description's back
+        requirementsShown = filled && (requirementsShown || shown);
         clip.SetMember("_visible", !requirementsShown);
-        if (!requirementsShown || !info.GetVisible()) {
+        if (!shown) {
             return;
         }
 
@@ -645,6 +664,7 @@ namespace
             if (!moved.valid) {
                 moved = { true, atX, atY };
             }
+            requirementsFade = true;
             requirements.SetMember("_x", atX + byX * (local.right - local.left) / (now.right - now.left));
             requirements.SetMember("_y", atY + byY * (local.bottom - local.top) / (now.bottom - now.top));
             // as Flash keeps them, rounded to its twips, so the next frame finds them unchanged
@@ -1086,18 +1106,19 @@ namespace ItemDisplay
         static int frames = 0;
         static bool ready = false;
         if (view != settling || menuOpened.exchange(false)) {
-            settling = view;
-            frames = 0;
-            ready = false;
-            card = {};
-            moreHUD = {};
-            labelBaseX = NAN;
-            labelBaseY = NAN;
+            settling          = view;
+            frames            = 0;
+            ready             = false;
+            card              = {};
+            moreHUD           = {};
+            labelBaseX        = NAN;
+            labelBaseY        = NAN;
             requirementsShown = false;
             requirementsMoved = {};
-            areaRaised = false;
-            menuLayout = Layout::kUnknown;
-            shownMenu  = MenuOf(view);
+            requirementsFade  = false;
+            areaRaised        = false;
+            menuLayout        = Layout::kUnknown;
+            shownMenu         = MenuOf(view);
         }
         menuShown = shownMenu.empty() || Settings::IsWatchedMenu(shownMenu);
 
