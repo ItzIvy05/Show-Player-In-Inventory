@@ -121,21 +121,31 @@ namespace
         return edge / width;
     }
 
-    // the left edge of the space for the player, right of the item list
+    // a book's open, over an item menu or read in the world, and how far the framing's eased over for it, 0 to 1
+    bool  readingBook = false;
+    float bookPan     = 0.0f;
+
+    // where the item list ends and the player's space begins. there's no list when reading in the world, so we use the last one we saw,
+    // or a close guess, to keep the framing the same as reading from a menu
     float GetListEdge()
     {
-        auto* ui = RE::UI::GetSingleton();
-        return GetMenuListEdge<RE::InventoryMenu>(ui)
+        static std::optional<float> lastEdge;
+
+        auto*      ui   = RE::UI::GetSingleton();
+        const auto edge = GetMenuListEdge<RE::InventoryMenu>(ui)
             .or_else([&] { return GetMenuListEdge<RE::MagicMenu>(ui); })
             .or_else([&] { return GetMenuListEdge<RE::BarterMenu>(ui); })
             .or_else([&] { return GetMenuListEdge<RE::ContainerMenu>(ui); })
-            .or_else([&] { return GetMenuListEdge<RE::GiftMenu>(ui); })
-            .or_else([&] {
-                const ImVec2 display = FUCK::GetDisplaySize();
-                const float  aspect  = display.y > 0.0f ? display.x / display.y : NORMAL_ASPECT;
-                return std::optional{ DEFAULT_LIST_EDGE * NORMAL_ASPECT / std::max(aspect, NORMAL_ASPECT) };
-            })
-            .value();
+            .or_else([&] { return GetMenuListEdge<RE::GiftMenu>(ui); });
+        if (edge) {
+            lastEdge = edge;
+            return *edge;
+        }
+
+        const ImVec2 display = FUCK::GetDisplaySize();
+        const float  aspect  = display.y > 0.0f ? display.x / display.y : NORMAL_ASPECT;
+        const float  share   = NORMAL_ASPECT / std::max(aspect, NORMAL_ASPECT);
+        return readingBook ? lastEdge.value_or(0.5f + (DEFAULT_LIST_EDGE - 0.5f) * share) : DEFAULT_LIST_EDGE * share;
     }
 
     // the automatic frame shift on wider screens: a base amount for 21:9 (43:18), extra outside crafting menus, and more for 32:9
@@ -144,18 +154,15 @@ namespace
     constexpr float WIDE_FRAME_SHIFT_SUPER = -0.4f;
     constexpr float WIDE_ASPECT            = 43.0f / 18.0f;
     constexpr float SUPER_WIDE_ASPECT      = 32.0f / 9.0f;
-    constexpr float BOOK_FRAME_SHIFT       =  0.2f;  // reading, right of where they are at 16:9
-    constexpr float BOOK_EDGE_ROOM         =  0.5f;  // and no nearer the screen's right edge than this, in half its height
+    constexpr float BOOK_FRAME_SHIFT       =  0.28f;  // reading, right of where they are at 16:9
+    constexpr float WIDE_BOOK_FRAME_SHIFT  =  0.2f;   // and from 21:9 up, eased between
+    constexpr float BOOK_EDGE_ROOM         =  0.5f;   // and no nearer the screen's right edge than this, in half its height
 
     // the Tilt Offset, in radians
     float GetTilt()
     {
         return Settings::values.tilt * RE::NI_PI / 180.0f;
     }
-
-    // a book's open, over an item menu or read in the world, and how far the framing's eased over for it, 0 to 1
-    bool  readingBook = false;
-    float bookPan     = 0.0f;
 
     // the magic menu's spell preview, framed further right
     bool spellFramed = false;
@@ -259,7 +266,8 @@ namespace
         // and not off the screen's edge, with a Horizontal Offset of the user's that puts them near it already
         if (bookPan > 0.0f) {
             const float reading = bookPan * bookPan * (3.0f - 2.0f * bookPan);
-            const float book    = std::max(x, std::min(base + Settings::values.frameShift + BOOK_FRAME_SHIFT, aspect - BOOK_EDGE_ROOM));
+            const float shift   = BOOK_FRAME_SHIFT + (WIDE_BOOK_FRAME_SHIFT - BOOK_FRAME_SHIFT) * WideShare();
+            const float book    = std::max(x, std::min(base + Settings::values.frameShift + shift, aspect - BOOK_EDGE_ROOM));
             x += (book - x) * reading;
         }
 
@@ -825,12 +833,19 @@ namespace
         if (!biped) {
             return false;
         }
-        auto* skin = player->GetSkin();
+        // read in place, as GetWornArmor copies every piece of armour they own each time it's asked
+        std::vector<const RE::TESForm*> worn{ player->GetSkin() };
+        if (const auto* changes = player->GetInventoryChanges(); changes && changes->entryList) {
+            for (const auto* entry : *changes->entryList) {
+                if (entry && entry->object && entry->object->IsArmor() && entry->IsWorn()) {
+                    worn.push_back(entry->object);
+                }
+            }
+        }
         constexpr std::uint32_t ARMOR_SLOTS = 32;
         for (std::uint32_t i = 0; i < ARMOR_SLOTS; ++i) {
-            auto* item = biped->objects[i].item;
-            auto* armor = item ? item->As<RE::TESObjectARMO>() : nullptr;
-            if (armor && armor != skin && armor != player->GetWornArmor(static_cast<RE::BGSBipedObjectForm::BipedObjectSlot>(1u << i))) {
+            const auto* item = biped->objects[i].item;
+            if (item && item->IsArmor() && std::ranges::find(worn, item) == worn.end()) {
                 return true;
             }
         }
@@ -1406,6 +1421,8 @@ void MenuCamera::Start(std::string_view menuName)
     // whoever's shown in the player's place can be in a seat or bed of their own, so isn't turned by hand either
     const bool otherSeated   = shownOther && shownOther->AsActorState()->GetSitSleepState() != RE::SIT_SLEEP_STATE::kNormal;
     const bool turnable      = !shownOther && !crafting && !riding && !holding;
+    // opened over RaceMenu, it eases in from the view there, so the game's camera isn't moved out of the way first, or it'd start from that
+    const bool overRaceMenu  = RE::UI::GetSingleton()->IsMenuOpen(RE::RaceSexMenu::MENU_NAME);
     const bool turnCharacter = turnable && Settings::values.turnCharacter && !fromBehind && !seated;
     const bool cameraToFront = !shownMerchant && !crafting && !moving && !fromBehind && (!turnCharacter || (talking && shownFollower));
 
@@ -1419,7 +1436,7 @@ void MenuCamera::Start(std::string_view menuName)
     const bool flying = riddenRace && riddenRace->data.flags.any(RE::RACE_DATA::Flag::kFlies);
     bool frontCorner = false;
     const float framingReach = FramingReach((gift && shownFollower) || (Settings::values.upperBody && !previewShowsPlayer));
-    if (const auto chest = cameraToFront && !lying && !flying && !furnitureBase ? ChestOf(subject) : std::nullopt) {
+    if (const auto chest = cameraToFront && !lying && !flying && !furnitureBase && !overRaceMenu ? ChestOf(subject) : std::nullopt) {
         auto* cameraRoot = camera->cameraRoot.get();
         const RE::NiPoint3 eye = cameraRoot ? cameraRoot->world.translate : player->GetPosition();
         const float facing = subject->GetAngleZ();
@@ -1457,7 +1474,7 @@ void MenuCamera::Start(std::string_view menuName)
 
     // a view carried on from the game's camera is turned clear of any wall behind where the framing will put it. the others are placed
     // above, or by FUCK, and a moving view stays behind
-    const bool carriedOn = !shownMerchant && !shownVictim && !bench && !furnitureBase && !moving && !riding && !lying && !cameraToFront && !freshBase;
+    const bool carriedOn = !shownMerchant && !shownVictim && !bench && !furnitureBase && !moving && !riding && !lying && !cameraToFront && !freshBase && !overRaceMenu;
     if (carriedOn) {
         AimClearOfWalls(subject, camera, framingReach, { subject, player, horse.get() });
     }
@@ -1485,8 +1502,9 @@ void MenuCamera::Start(std::string_view menuName)
     if (!moving && turnCharacter) {
         options.flags |= FUCK::CameraSessionFlags::kFaceCamera;
     }
-    // opens on a conversation camera's view, so the handover doesn't jump, and on the game's while a looting animation's script held it
-    if (talking || easeIn) {
+    // opens on a conversation camera's view, so the handover doesn't jump, and on the game's while a looting animation's script held it,
+    // or RaceMenu's
+    if (talking || easeIn || overRaceMenu) {
         options.flags |= FUCK::CameraSessionFlags::kStartFromView;
     }
     // whatever Turn Character says, as the view behind is only for while they're moving
@@ -1753,6 +1771,16 @@ void MenuCamera::Update(float interval)
         return;
     }
     lastUpdate = now;
+
+    // the game times its menus in whole milliseconds, so at a high frame rate the steps are uneven. averaged, they're even and still add up
+    // to the same time
+    constexpr float AVERAGE_RATE = 0.1f;
+    constexpr float MAX_STEP     = 0.1f;
+    static float    step         = 1.0f / 60.0f;
+    if (interval > 0.0f) {
+        step     = std::lerp(step, std::min(interval, MAX_STEP), AVERAGE_RATE);
+        interval = step;
+    }
 
     // shownMenu stays the inventory when it switches over to magic, as the two share a view
     constexpr float READIED_SETTLE = 0.5f;  // seconds
@@ -2057,7 +2085,10 @@ void MenuCamera::HidePlayer()
     for (auto& part : node->GetChildren()) {
         if (part && !part->GetAppCulled()) {
             part->SetAppCulled(true);
-            hiddenParts.emplace_back(part);
+            // something can show one again each frame, and it's only listed once
+            if (std::ranges::find(hiddenParts, part) == hiddenParts.end()) {
+                hiddenParts.emplace_back(part);
+            }
         }
     }
 }
@@ -2242,4 +2273,4 @@ void MenuCamera::OnCameraUpdate(FUCK::CameraControlState& state, float)
 void MenuCamera::OnCameraTakenOver()
 {
     logger::info("[MenuCamera] Another plugin took the camera.");
-}
+}

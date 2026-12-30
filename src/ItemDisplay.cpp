@@ -66,7 +66,8 @@ namespace
         float y     = 0.0f;
     };
     Moved requirementsMoved;
-    bool  areaRaised = false;  // the rotation area lifted to the top of the menu
+    bool  requirementsFade = false;  // once moved, they no longer fade with the card on their own
+    bool  areaRaised       = false;  // the rotation area lifted to the top of the menu
 
     // the card's spot in the item menus as they lay it out, before the offsets, which with Auto-Adjustment a bench's card is put on so
     // it sits, and the sliders place it, the same everywhere
@@ -110,10 +111,16 @@ namespace
     } };
     std::array<Value, 6> managerValues;  // itemPos x and z, itemScale, and their copies
 
-    // where the game opens a book, as shares of the screen across and down (fBookPosWidthPercentage and fBookPosHeightPercentage). read,
-    // never set, so it always opens there and is moved from there, rather than from wherever it was last set to
-    float bookBasePctX = 0.5f;
-    float bookBasePctY = 0.445f;
+    // the game's own settings for where books open and how close they sit (closer is bigger). we set these before one opens so the game
+    // animates it straight to our spot, as moving it ourselves afterwards makes it visibly jump
+    Value bookWidthSetting;
+    Value bookHeightSetting;
+    Value bookDistanceSetting;
+    Value noteDistanceSetting;
+    float bookSetScale    = 1.0f;
+    float openedBookPctX  = 0.5f;
+    float openedBookPctY  = 0.445f;
+    float openedBookScale = 1.0f;
 
     struct OpenBookModel
     {
@@ -122,8 +129,6 @@ namespace
         RE::NiPoint3    lastSetPos{};
         float           baseScale    = 1.0f;
         float           lastSetScale = 1.0f;
-        float           readingY     = -195.5f;
-        float           prevBaseY    = 0.0f;
     };
     OpenBookModel openBook;
 
@@ -261,17 +266,6 @@ namespace
         return width > 0.0f ? -layout.previewX / (PREVIEW_SHARE_PER_UNIT * width) : 0.0f;
     }
 
-    // how far out a book and a note come to rest open at 16:9. the game sets them further out on a wider screen, by its width, so they
-    // show as tall on any. the move onto the book eases in as it comes out to there, so it needs to be known before it arrives
-    float ReadingY(bool note)
-    {
-        constexpr float BOOK_READING_Y = -196.0f;
-        constexpr float NOTE_READING_Y = -160.0f;
-
-        const float aspect = Aspect();
-        return (note ? NOTE_READING_Y : BOOK_READING_Y) * (aspect > 0.0f ? aspect / (16.0f / 9.0f) : 1.0f);
-    }
-
     // the open book goes leftwards into the list area, clear of the character on the right, framed further right while a book's open
     // (MenuCamera). how far left of where the game puts it, in the movie's pixels as the sliders are, and its size. from 21:9 up, further
     // and larger, as there's the room, blended between
@@ -283,7 +277,7 @@ namespace
 
     BookSpot AutoBookSpot()
     {
-        constexpr BookSpot NORMAL{ -260.0f, 1.0f };
+        constexpr BookSpot NORMAL{ -215.0f, 1.0f };
         constexpr BookSpot WIDE{ -350.0f, 1.2f };
 
         const float t = std::clamp((Aspect() - 16.0f / 9.0f) / (43.0f / 18.0f - 16.0f / 9.0f), 0.0f, 1.0f);
@@ -294,7 +288,7 @@ namespace
     {
         const auto& values = Settings::values;
         // without Auto-Adjust, or with Books off, where the game puts it, read in the world or from a menu. with it, the layout's place,
-        // nudged by the sliders, from before the camera's started, so it doesn't jump over once it has
+        // nudged by the sliders
         if (!values.enabled || !values.autoAdjustBook || !values.showBooks) {
             outPctX  = basePctX;
             outPctY  = basePctY;
@@ -368,6 +362,26 @@ namespace
         top   = rect.top;
         right = rect.right;
         return true;
+    }
+
+    // the card's left and right edges, from its background if it has a named one, as moreHUD can stretch the text past them
+    bool GetCardSides(RE::GFxMovieView* view, float& left, float& right)
+    {
+        for (const char* path : { "_root.Menu.ItemInfoHolder.ItemInfo", "_root.Menu_mc.itemCard", "_root.Menu_mc.ItemCard_mc" }) {
+            RE::GFxValue shown;
+            if (!view->GetVariable(&shown, path) || !shown.IsDisplayObject()) {
+                continue;
+            }
+            for (const char* name : { "background", "Enchanting_Background", "Enchanting_Slim_Background" }) {
+                RE::GFxValue background;
+                if (Rect rect; shown.GetMember(name, &background) && background.IsDisplayObject() && GetBounds(view, background, rect)) {
+                    left  = rect.left;
+                    right = rect.right;
+                    return true;
+                }
+            }
+        }
+        return false;
     }
 
     // the menus' stage is 1280 wide, and its middle stays at 640 however wide the screen is
@@ -444,7 +458,8 @@ namespace
     constexpr float STOCK_CARD_WIDTH = 428.5f;
 
     // with Auto-Adjustment, the room left between the card and the bar along the bottom, in the movie's pixels
-    constexpr float AUTO_CARD_BAR_GAP = 32.0f;
+    constexpr float AUTO_CARD_BAR_GAP  = 32.0f;
+    constexpr float AUTO_FRAME_BAR_GAP = 10.0f;  // moreHUD's large card, which is taller
     constexpr float SMALLEST_CARD    = 0.6f;  // of the stock card's width
 
     Layout CheckLayout(RE::GFxMovieView* view)
@@ -511,83 +526,58 @@ namespace
         }
     }
 
-    // moreHUD Inventory Edition's container, which it places by the card's holder itself as the card's frame changes, and sizes once as
-    // it loads. between those, it's kept where it put it from the holder and scaled with the card, so it follows ours
+    // moreHUD Inventory Edition's large card. moreHUD puts its frame where the card's holder is as an item's selected, inside a container it
+    // leaves alone. so the container makes up for however far the holder's moved since, and for our scaling
     struct MoreHUD
     {
-        bool  sized      = false;
-        float scaleX     = 100.0f;  // its own size
-        float scaleY     = 100.0f;
-        float lastScaleX = 0.0f;
-        float lastScaleY = 0.0f;
-        bool  placed     = false;
-        float fromX      = 0.0f;  // its place from the holder, as it would be with the card at the menu's size
-        float fromY      = 0.0f;
-        float lastX      = 0.0f;
-        float lastY      = 0.0f;
+        bool  placed  = false;  // never with its small card, which has no frame
+        float x       = 0.0f;   // the frame, in the container
+        float y       = 0.0f;
+        float holderX = 0.0f;   // the holder as the frame was put there
+        float holderY = 0.0f;
+        float height  = 0.0f;
     };
     MoreHUD moreHUD;
 
-    bool GetMoreHUD(RE::GFxMovieView* view, RE::GFxValue& clip, float& x, float& y, float& scaleX, float& scaleY)
-    {
-        return view->GetVariable(&clip, "_root.AHZItemCardContainer") && clip.IsDisplayObject() && GetNumber(clip, "_x", x) &&
-               GetNumber(clip, "_y", y) && GetNumber(clip, "_xscale", scaleX) && GetNumber(clip, "_yscale", scaleY);
-    }
-
-    // what it's set itself since, read before the card's moved this frame, as it placed it by where the holder was
+    // read before the card's moved this frame, as the frame went by where the holder was
     void TrackMoreHUD(RE::GFxMovieView* view, float holderX, float holderY)
     {
-        RE::GFxValue clip;
+        RE::GFxValue frame;
         float x;
         float y;
-        float scaleX;
-        float scaleY;
-        if (!GetMoreHUD(view, clip, x, y, scaleX, scaleY)) {
+        if (!view->GetVariable(&frame, "_root.AHZItemCardContainer.AHZmoreHUDInventory_mc") || !frame.IsDisplayObject() || !GetNumber(frame, "_x", x) ||
+            !GetNumber(frame, "_y", y)) {
             moreHUD = {};
             return;
         }
-        if (!moreHUD.sized || scaleX != moreHUD.lastScaleX || scaleY != moreHUD.lastScaleY) {
-            moreHUD.sized      = true;
-            moreHUD.scaleX     = scaleX;
-            moreHUD.scaleY     = scaleY;
-            moreHUD.lastScaleX = scaleX;
-            moreHUD.lastScaleY = scaleY;
+        if ((x != 0.0f || y != 0.0f) && (!moreHUD.placed || x != moreHUD.x || y != moreHUD.y)) {
+            moreHUD = { true, x, y, holderX, holderY };
         }
-        if (!moreHUD.placed || x != moreHUD.lastX || y != moreHUD.lastY) {
-            // it centres itself on the card by its width as it is, so what our scaling adds to that comes off
-            float       width    = 0.0f;
-            const float scaledBy = moreHUD.scaleX > 0.0f ? scaleX / moreHUD.scaleX : 1.0f;
-            GetNumber(clip, "_width", width);
-            moreHUD.placed = true;
-            moreHUD.fromX  = x - holderX + (scaledBy > 0.0f ? (width - width / scaledBy) * 0.5f : 0.0f);
-            moreHUD.fromY  = y - holderY;
-            moreHUD.lastX  = x;
-            moreHUD.lastY  = y;
-        }
+        GetNumber(frame, "_height", moreHUD.height);
     }
 
-    // scaled from the holder's origin as the card is, and centred again for its larger width
+    // the frame's bottom from the holder, as it would be at the menu's own size
+    float MoreHUDBottom()
+    {
+        return moreHUD.y - moreHUD.holderY + moreHUD.height;
+    }
+
     void HoldMoreHUD(RE::GFxMovieView* view)
     {
-        RE::GFxValue clip;
-        float x;
-        float y;
-        float scaleX;
-        float scaleY;
-        if (!moreHUD.placed || card.baseScale <= 0.0f || !GetMoreHUD(view, clip, x, y, scaleX, scaleY)) {
+        RE::GFxValue container;
+        if (!moreHUD.placed || card.baseScale <= 0.0f || !view->GetVariable(&container, "_root.AHZItemCardContainer") || !container.IsDisplayObject()) {
             return;
         }
-        const float by = card.scale / card.baseScale;
-        const auto  set = [&](const char* member, float now, float to, float& last) {
-            if (std::abs(now - to) >= 0.01f) {
-                clip.SetMember(member, to);
-                GetNumber(clip, member, last);  // as Flash keeps it, rounded to its twips
+        const float by  = card.scale / card.baseScale;
+        const auto  set = [&](const char* member, float to) {
+            if (float now; GetNumber(container, member, now) && std::abs(now - to) >= 0.06f) {
+                container.SetMember(member, to);
             }
         };
-        set("_xscale", scaleX, moreHUD.scaleX * by, moreHUD.lastScaleX);
-        set("_yscale", scaleY, moreHUD.scaleY * by, moreHUD.lastScaleY);
-        set("_x", x, card.x + moreHUD.fromX * by, moreHUD.lastX);
-        set("_y", y, card.y + moreHUD.fromY * by, moreHUD.lastY);
+        set("_xscale", 100.0f * by);
+        set("_yscale", 100.0f * by);
+        set("_x", card.x - moreHUD.holderX * by);
+        set("_y", card.y - moreHUD.holderY * by);
     }
 
     // a bench's description, moved by its offset from where the menu put it, or with Auto-Adjustment centred over the card, which goes to
@@ -640,6 +630,23 @@ namespace
         }
         requirements.GetDisplayInfo(&info);
 
+        // some benches leave them on before an item's highlighted, faded out with the card, and others never fill them in
+        RE::GFxValue itemCard;
+        RE::GFxValue field;
+        RE::GFxValue text;
+        float        alpha = 100.0f;
+        if (view->GetVariable(&itemCard, "_root.Menu.ItemInfoHolder.ItemInfo") && itemCard.IsDisplayObject()) {
+            GetNumber(itemCard, "_alpha", alpha);
+        }
+        const bool filled = !(requirements.GetMember("AdditionalDescription", &field) && field.IsDisplayObject() && field.GetMember("text", &text) &&
+                              text.IsString() && !*text.GetString());
+        const bool shown  = filled && info.GetVisible() && alpha > 0.0f;
+
+        // Flash stops a clip's own fades once a script moves it, so they're faded with the card from then on
+        if (float now; requirementsFade && GetNumber(requirements, "_alpha", now) && std::abs(now - alpha) > 0.5f) {
+            requirements.SetMember("_alpha", alpha);
+        }
+
         // where the menu put them, unless they're still where they were moved to, which with Auto-Adjustment off they're put back from
         auto& moved = requirementsMoved;
         if (moved.valid && (atX != moved.x || atY != moved.y)) {
@@ -655,9 +662,10 @@ namespace
             clip.SetMember("_visible", true);
             return;
         }
-        requirementsShown |= info.GetVisible();
+        // left empty, the description's back
+        requirementsShown = filled && (requirementsShown || shown);
         clip.SetMember("_visible", !requirementsShown);
-        if (!requirementsShown || !info.GetVisible()) {
+        if (!shown) {
             return;
         }
 
@@ -676,6 +684,7 @@ namespace
             if (!moved.valid) {
                 moved = { true, atX, atY };
             }
+            requirementsFade = true;
             requirements.SetMember("_x", atX + byX * (local.right - local.left) / (now.right - now.left));
             requirements.SetMember("_y", atY + byY * (local.bottom - local.top) / (now.bottom - now.top));
             // as Flash keeps them, rounded to its twips, so the next frame finds them unchanged
@@ -715,6 +724,7 @@ namespace
             if (card.onSpot || !IsCraftingMenu(view) || !GetBounds(view, shape, left, top, right)) {
                 return;
             }
+            GetCardSides(view, left, right);
             if (LoadSpots(); itemMenuCard.valid && IsAutoAdjust()) {
                 const float by   = itemMenuCard.width / ((right - left) * stretch);
                 const float spot = STAGE_MIDDLE + (itemMenuCard.centreX - itemMenuCard.width * 0.5f - STAGE_MIDDLE) / stretch;
@@ -759,6 +769,7 @@ namespace
             putOnSpot();
             // the spot is where the menu put the card, before it was moved
             if (Rect now; !IsCraftingMenu(view) && GetBounds(view, clip, now)) {
+                GetCardSides(view, now.left, now.right);
                 const float dx = card.baseX - x;
                 itemMenuCard = { true, (now.left + now.right) * 0.5f + dx, now.top + card.baseY - y, now.right - now.left };
                 SaveSpots();
@@ -781,7 +792,12 @@ namespace
                 Rect         under;
                 if (card.hasCentre && view->GetVariable(&bar, path) && bar.IsDisplayObject() && GetBounds(view, bar, under)) {
                     const float bottom = card.parentShiftY + toY + card.bottomOffset * toScale;
-                    toY += std::max(under.top - AUTO_CARD_BAR_GAP - bottom, 0.0f);
+                    if (moreHUD.placed && card.baseScale > 0.0f) {
+                        // by its frame, up or down, so it's clear of the bar and in the same place in every menu
+                        toY = under.top - AUTO_FRAME_BAR_GAP - card.parentShiftY - MoreHUDBottom() * toScale / card.baseScale;
+                    } else {
+                        toY += std::max(under.top - AUTO_CARD_BAR_GAP - bottom, 0.0f);
+                    }
                     break;
                 }
             }
@@ -996,7 +1012,10 @@ namespace ItemDisplay
         // a book's model is taken afresh as it opens. not after, as one open or closing already has our move in it, so taking it then
         // would move it again (an item menu opening again as a book read from it closes)
         if (menuName == RE::BookMenu::MENU_NAME) {
-            openBook = {};
+            openBook        = {};
+            openedBookPctX  = bookWidthSetting.valid ? bookWidthSetting.last : openedBookPctX;
+            openedBookPctY  = bookHeightSetting.valid ? bookHeightSetting.last : openedBookPctY;
+            openedBookScale = bookSetScale;
         }
     }
 
@@ -1012,16 +1031,34 @@ namespace ItemDisplay
 
     void UpdateBook()
     {
-        auto* ini       = RE::INISettingCollection::GetSingleton();
-        auto* widthIni  = ini ? ini->GetSetting("fBookPosWidthPercentage:Interface") : nullptr;
-        auto* heightIni = ini ? ini->GetSetting("fBookPosHeightPercentage:Interface") : nullptr;
-        if (widthIni && heightIni) {
-            bookBasePctX = widthIni->data.f;
-            bookBasePctY = heightIni->data.f;
+        auto* ini     = RE::INISettingCollection::GetSingleton();
+        auto* width   = ini ? ini->GetSetting("fBookPosWidthPercentage:Interface") : nullptr;
+        auto* height  = ini ? ini->GetSetting("fBookPosHeightPercentage:Interface") : nullptr;
+        auto* bookOut = ini ? ini->GetSetting("fBookDistance:Interface") : nullptr;
+        auto* noteOut = ini ? ini->GetSetting("fNoteDistance:Interface") : nullptr;
+        if (!width || !height || !bookOut || !noteOut) {
+            return;
         }
+
+        float      size   = 1.0f;
+        const auto target = [&size](bool across) {
+            return [&size, across](float base) {
+                float x;
+                float y;
+                GetBookTargets(x, y, size, across ? base : 0.5f, across ? 0.5f : base);
+                return across ? x : y;
+            };
+        };
+        Apply(width->data.f, bookWidthSetting, target(true));
+        Apply(height->data.f, bookHeightSetting, target(false));
+
+        const auto closer = [&size](float base) { return base / size; };
+        Apply(bookOut->data.f, bookDistanceSetting, closer);
+        Apply(noteOut->data.f, noteDistanceSetting, closer);
+        bookSetScale = size;
     }
 
-   void UpdateBookModel(RE::BookMenu* bookMenu)
+    void UpdateBookModel(RE::BookMenu* bookMenu)
     {
         if (!bookMenu) {
             return;
@@ -1033,16 +1070,13 @@ namespace ItemDisplay
             return;
         }
 
-        // closing, the game takes the book back from where it is, our move and all, so it's left to it. moved on top of that, it would
-        // be moved over twice as it set off
-        if (rt.closeMenu) {
+        // the game animates it closed from wherever it is, so leave it alone
+        if (rt.closeMenu || !bookWidthSetting.valid || !bookHeightSetting.valid) {
             return;
         }
 
-        const float dispY = RE::BookMenu::GetDisplayPosition().y;
         if (openBook.node != node) {
-            openBook = { node, node->local.translate, node->local.translate, node->local.scale, node->local.scale,
-                ReadingY(rt.isNote), node->local.translate.y };
+            openBook = { node, node->local.translate, node->local.translate, node->local.scale, node->local.scale };
         } else {
             if (node->local.translate != openBook.lastSetPos) {
                 openBook.basePos = node->local.translate;
@@ -1050,38 +1084,26 @@ namespace ItemDisplay
             if (node->local.scale != openBook.lastSetScale) {
                 openBook.baseScale = node->local.scale;
             }
-            if (openBook.basePos.y > dispY + 50.0f && std::abs(openBook.basePos.y - openBook.prevBaseY) < 0.001f) {
-                openBook.readingY = openBook.basePos.y;
-            }
-            openBook.prevBaseY = openBook.basePos.y;
         }
 
-        float targetPctX = bookBasePctX;
-        float targetPctY = bookBasePctY;
-        float targetScale = 1.0f;
-        GetBookTargets(targetPctX, targetPctY, targetScale, bookBasePctX, bookBasePctY);
+        float pctX;
+        float pctY;
+        float scale;
+        GetBookTargets(pctX, pctY, scale, bookWidthSetting.base, bookHeightSetting.base);
 
-        // ease position offset and custom scale from (0, 1.0) at the 3D preview spot to full effect at the open reading pose
-        const float denom    = openBook.readingY - dispY;
-        const float progress = std::abs(denom) > 1.0f ? std::clamp((openBook.basePos.y - dispY) / denom, 0.0f, 1.0f) : 1.0f;
-
-        // moved from where the game opened it by the share of the screen between there and where it's wanted. BookMenu's camera looks back
-        // along its depth, so further right on screen is less x, for a note as for a book. its view is ~0.1792 high per unit of depth, and
-        // the same width on any screen shape, as the item preview's is, measured at 21:9 from how far the sliders take a book edge to edge
+        // only for sliders changed while it's open. x is flipped, as BookMenu's camera faces the other way, and the view's size was
+        // measured in game at 21:9
         constexpr float BOOK_HEIGHT_PER_DEPTH = 0.1792f;
         constexpr float BOOK_WIDTH_PER_DEPTH  = 0.2848f;
-        const float depth  = std::abs(openBook.readingY) > 1.0f ? std::abs(openBook.readingY) : 196.0f;
-        const float unitsH = BOOK_HEIGHT_PER_DEPTH * depth;
-        const float unitsW = BOOK_WIDTH_PER_DEPTH * depth;
+        const float        depth = std::abs(openBook.basePos.y);
         const RE::NiPoint3 delta{
-            -(targetPctX - bookBasePctX) * unitsW * progress,
+            -(pctX - openedBookPctX) * BOOK_WIDTH_PER_DEPTH * depth,
             0.0f,
-            -(targetPctY - bookBasePctY) * unitsH * progress
+            -(pctY - openedBookPctY) * BOOK_HEIGHT_PER_DEPTH * depth
         };
-        const float scaleMult = Lerp(1.0f, targetScale, progress);
 
         const RE::NiPoint3 desiredPos   = openBook.basePos + delta;
-        const float        desiredScale = openBook.baseScale * scaleMult;
+        const float        desiredScale = openBook.baseScale * scale / openedBookScale;
 
         if (node->local.translate != desiredPos || node->local.scale != desiredScale) {
             node->local.translate = desiredPos;
@@ -1106,18 +1128,19 @@ namespace ItemDisplay
         static int frames = 0;
         static bool ready = false;
         if (view != settling || menuOpened.exchange(false)) {
-            settling = view;
-            frames = 0;
-            ready = false;
-            card = {};
-            moreHUD = {};
-            labelBaseX = NAN;
-            labelBaseY = NAN;
+            settling          = view;
+            frames            = 0;
+            ready             = false;
+            card              = {};
+            moreHUD           = {};
+            labelBaseX        = NAN;
+            labelBaseY        = NAN;
             requirementsShown = false;
             requirementsMoved = {};
-            areaRaised = false;
-            menuLayout = Layout::kUnknown;
-            shownMenu  = MenuOf(view);
+            requirementsFade  = false;
+            areaRaised        = false;
+            menuLayout        = Layout::kUnknown;
+            shownMenu         = MenuOf(view);
         }
         menuShown = shownMenu.empty() || Settings::IsWatchedMenu(shownMenu);
 
@@ -1161,4 +1184,4 @@ namespace ItemDisplay
         PlaceMenuDescription(view, true);
     }
 
-}
+}
